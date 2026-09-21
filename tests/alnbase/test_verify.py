@@ -384,7 +384,7 @@ def cli_case(tmp_path, shift=0):
 def test_the_check_result_is_recorded_in_the_h5(tmp_path):
     fasta, out = cli_case(tmp_path)
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
                      "--hits", tmp_path / "*.parquet", "-o", out, "-r", fasta)
 
     assert result.exit_code == 0
@@ -395,7 +395,7 @@ def test_the_check_result_is_recorded_in_the_h5(tmp_path):
 def test_a_shifted_run_writes_nothing(tmp_path):
     fasta, out = cli_case(tmp_path, shift=1)
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
                      "--hits", tmp_path / "*.parquet", "-o", out, "-r", fasta)
 
     assert result.exit_code != 0
@@ -406,7 +406,7 @@ def test_a_shifted_run_writes_nothing(tmp_path):
 def test_a_shifted_run_can_be_forced(tmp_path):
     fasta, out = cli_case(tmp_path, shift=1)
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
                      "--hits", tmp_path / "*.parquet", "-o", out, "-r", fasta,
                      "--allow-reference-mismatch")
 
@@ -421,7 +421,7 @@ def test_the_reference_can_come_from_the_recipe(tmp_path):
         RECIPE.replace("[context.CG]", f'[input]\nreference = "{fasta}"\n\n[context.CG]')
     )
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
                      "--hits", tmp_path / "*.parquet", "-o", out)
 
     assert result.exit_code == 0
@@ -432,7 +432,7 @@ def test_the_reference_can_come_from_the_recipe(tmp_path):
 def test_without_a_reference_the_file_claims_no_check(tmp_path):
     _, out = cli_case(tmp_path)
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
                      "--hits", tmp_path / "*.parquet", "-o", out)
 
     assert result.exit_code == 0

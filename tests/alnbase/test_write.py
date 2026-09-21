@@ -1,4 +1,4 @@
-"""Tests for the Amethyst H5 and cellInfo output of `facet hits2h5`.
+"""Tests for the Amethyst H5 and cellInfo output of `facet alnbase2h5`.
 
 The counts here are worked out by hand from the hit rows each test writes, so a
 change in the SQL or the writers that shifts a number has to be justified rather
@@ -229,12 +229,12 @@ def test_the_qc_table_has_a_header_and_names_its_shard(tmp_path):
 
 # --- the command --------------------------------------------------------------
 
-def test_hits2h5_writes_one_set_of_outputs_per_shard(tmp_path):
+def test_alnbase2h5_writes_one_set_of_outputs_per_shard(tmp_path):
     write_hits(tmp_path, ROWS)
     (tmp_path / "recipe.toml").write_text(RECIPE)
     out = tmp_path / "out"
 
-    run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml",
+    run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml",
             "--hits", tmp_path / "*.parquet", "-o", out)
 
     assert (out / "calls_0_0.h5").exists()
@@ -245,28 +245,28 @@ def test_hits2h5_writes_one_set_of_outputs_per_shard(tmp_path):
         assert int(f["/metadata/coordinate_base"][()]) == 1
 
 
-def test_hits2h5_explain_describes_the_recipe_without_running(tmp_path):
+def test_alnbase2h5_explain_describes_the_recipe_without_running(tmp_path):
     write_hits(tmp_path, ROWS)
     (tmp_path / "recipe.toml").write_text(RECIPE)
     out = tmp_path / "out"
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml", "-o", out, "--explain")
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml", "-o", out, "--explain")
 
     assert "CG" in result.output
     assert not out.exists(), "--explain must not write anything"
 
 
-def test_hits2h5_needs_hit_tables_to_be_named(tmp_path):
+def test_alnbase2h5_needs_hit_tables_to_be_named(tmp_path):
     (tmp_path / "recipe.toml").write_text(RECIPE)
 
-    result = run_cli("hits2h5", "--recipe", tmp_path / "recipe.toml", "-o", tmp_path / "out")
+    result = run_cli("alnbase2h5", "--recipe", tmp_path / "recipe.toml", "-o", tmp_path / "out")
 
     assert result.exit_code != 0
     assert "--hits" in result.output
 
 
 def test_memory_budget_is_divided_across_workers():
-    from amethyst_facet.cli.commands.hits2h5 import _divide_memory
+    from amethyst_facet.cli.commands.alnbase2h5 import _divide_memory
 
     assert _divide_memory("32GB", 4) == "8GB"
     assert _divide_memory("32gb", 1) == "32GB"

@@ -1,4 +1,4 @@
-# A recipe for `facet hits2h5`: turn alnbase hit tables into Amethyst H5.
+# A recipe for `facet alnbase2h5`: turn alnbase hit tables into Amethyst H5.
 #
 # Nothing here is built into facet. Contexts are declared, not chosen from a
 # menu, so CG and CH below are just the two everyone starts with; NOMe's GCH, a

@@ -1,4 +1,4 @@
-"""`facet hits2h5`: aggregate alnbase hit tables into Amethyst H5 and cellInfo.
+"""`facet alnbase2h5`: aggregate alnbase hit tables into Amethyst H5 and cellInfo.
 
 The input is a run of alnbase hit-row parquet: one row per aligned base that a
 query matched, with a manifest describing the run. The work is done one shard at
@@ -214,7 +214,7 @@ def aggregate_shard(
     "--compression-opts", default="6", show_default=True,
     help="compression_opts passed to h5py.create_dataset.",
 )
-def hits2h5(
+def alnbase2h5(
     recipe_path,
     hits,
     out_dir,
@@ -247,7 +247,7 @@ def hits2h5(
 
     \b
     Example:
-    facet hits2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
+    facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
     """
     from ..parse import CLIOptionsParser
 

@@ -28,10 +28,10 @@ Note that placeholders in `--parse` match across `/`, so anchor the format on th
 
 ### Ingest alnbase hit tables
 
-`facet hits2h5` aggregates [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — into Amethyst v2 H5 files and a premethyst-style cellInfo table. Unlike `calls2h5`, whose inputs are already per-position counts, this does the aggregation itself: it decides what each read's methylation context is, applies a read filter, collapses overlapping mates, and counts per position and per cell.
+`facet alnbase2h5` aggregates [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — into Amethyst v2 H5 files and a premethyst-style cellInfo table. Unlike `calls2h5`, whose inputs are already per-position counts, this does the aggregation itself: it decides what each read's methylation context is, applies a read filter, collapses overlapping mates, and counts per position and per cell.
 
 ```
-facet hits2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
+facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
 ```
 
 What goes in the recipe rather than on the command line is everything that defines the measurement: the contexts, the cell barcode, the read filter, and which contexts reach the H5. `examples/alnbase_cg_ch.toml` is a commented starting point, and `--explain` describes what a recipe will do without running it.
@@ -55,7 +55,7 @@ Files written by premethyst, ScaleMethyl or facet before 1.3.0 carry no such dat
 A shift of one base is the one error here that produces output nothing downstream can question: every file writes, every count is plausible, every plot has the right shape, and every cytosine is reported one base from where it is. Pass `--reference` and it is checked against the genome before anything is written.
 
 ```
-facet hits2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa
+facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa
 ```
 
 Two things are checked, and they are checked differently because they fail differently.
@@ -117,7 +117,7 @@ Commands:
   calls2h5  Ingest ScaleMethyl pipeline parquet files, plaintext .cov...
   convert   Convert an old Amethyst HDF5 file format to v2.0.0 format
   delete    Delete contexts, barcodes, or datasets from an Amethyst 2.0.0...
-  hits2h5   Aggregate alnbase hit tables into per-shard Amethyst v2.0.0...
+  alnbase2h5   Aggregate alnbase hit tables into per-shard Amethyst v2.0.0...
   version
 ```
 
