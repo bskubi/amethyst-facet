@@ -50,6 +50,27 @@ alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-
 
 Files written by premethyst, ScaleMethyl or facet before 1.3.0 carry no such dataset. Its absence means "not stated", not "wrong", so it is only ever a warning.
 
+#### Verify the coordinates against the reference
+
+A shift of one base is the one error here that produces output nothing downstream can question: every file writes, every count is plausible, every plot has the right shape, and every cytosine is reported one base from where it is. Pass `--reference` and it is checked against the genome before anything is written.
+
+```
+facet hits2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa
+```
+
+Two things are checked, and they are checked differently because they fail differently.
+
++ **Is this the reference the run used?** Exactly, and for free. The alnbase manifest records every `@SQ` contig with its length, so comparing that with the FASTA index settles it without reading a base. Nothing in common means a naming difference — `chr1` against Ensembl's `1` — and a shared contig of a different length means a different assembly; both stop the run. A contig simply absent from the FASTA does not: verifying a run against a primary-only FASTA is ordinary, so that warns, and the positions on the shared contigs are still checked.
++ **Do the positions land on the right base?** On a sample. alnbase's hit rows carry `refr_base`, the reference base at the column the row is anchored on, so this needs no assumption about what a context means: take the position as facet would write it, look the base up, and compare. The sample is also scored one and two bases either side, so a failure names the shift — "0 of 2000 match as written, 2000 of 2000 match one base to the left" — instead of leaving the reader to guess between a shift, the wrong genome and a bug.
+
+The result is refused rather than written, because an hour of aggregation that produces shifted files is worse than an error message; `--allow-reference-mismatch` proceeds anyway. Either way the outcome is recorded in each file as `/metadata/reference_check`, so the evidence travels with the data rather than staying in a terminal. A file written without `--reference` has no such dataset, and the run says so as it starts.
+
+`--verify-sites` sets how many positions are sampled (default 2000; `0` checks the contigs only) and `--verify-shards` how many shards they are drawn from (default 4, spread evenly). A shift is systematic, so a few thousand positions settle it; which contigs exist is settled exactly by the other check, so breadth is not this one's job.
+
+One detail decides whether this check works at all. alnbase walks a read 5'→3' along its conversion strand, so on a minus-strand read the walk runs backwards along the reference with both sides reverse complemented, and `refr_base` there is the complement of what the FASTA holds. The comparison complements those rows, identifying them from the hit table's `strand` column — the walk's own direction, not the FLAG's `is_reverse`, which differs from it for exactly one mate of every pair. Write the hits with `-F strand` to get that column. Without it the check accepts either orientation, which is much weaker: a CG's C and the G opposite it are complements, so a one-base shift inside a CG then looks like a correct call. The run warns when it has to fall back that way.
+
+For the same reason, a mis-orientation on CG data and a one-base shift are hard to tell apart — both are reported, and the message says so rather than picking one.
+
 ### Compute Window Aggregations
 
 `facet agg` will add window aggregations to an existing HDF5 file in version 2.0.0 (see below for information on file format conversion).

@@ -532,6 +532,10 @@ class Recipe:
     h5_contexts: tuple[str, ...] = ()
     min_reads: int = 0
     hits: str | None = None
+    # A reference FASTA to verify the coordinates against. Not part of what the
+    # aggregation means, but it belongs beside the hits it describes: the same
+    # recipe is usually run again on the same reference.
+    reference: str | None = None
     # Which of this recipe's contexts fill premethyst's two fixed context column
     # pairs in cellInfo. Contexts declared here are arbitrary, but cellInfo's
     # columns are positional and Amethyst names them by position, so the mapping
@@ -639,11 +643,11 @@ class Recipe:
         cellinfo_ch = cellinfo_context("cellinfo_ch", "CH")
 
         inp = doc.get("input") or {}
-        unknown = set(inp) - {"hits"}
+        unknown = set(inp) - {"hits", "reference"}
         if unknown:
             raise RecipeError(
                 f"{source}: [input] has no key(s) {', '.join(sorted(unknown))}; "
-                f"it takes `hits`"
+                f"it takes `hits` and `reference`"
             )
 
         return cls(
@@ -653,6 +657,7 @@ class Recipe:
             h5_contexts=tuple(h5_contexts),
             min_reads=min_reads,
             hits=inp.get("hits"),
+            reference=inp.get("reference"),
             cellinfo_cg=cellinfo_cg,
             cellinfo_ch=cellinfo_ch,
         )
@@ -690,4 +695,6 @@ class Recipe:
             else "h5 cell filter: none"
         )
         lines.append("cellInfo: every barcode, filtered or not")
+        if self.reference:
+            lines.append(f"reference for the coordinate check: {self.reference}")
         return "\n".join(lines)

@@ -59,15 +59,22 @@ class Provenance:
     recipe: str
     run_ids: tuple[str, ...] = ()
     coordinate_base: int = AMETHYST_COORDINATE_BASE
+    # What the reference check found, when one was asked for. Recorded in the
+    # file because the evidence that these coordinates were verified is worth
+    # more beside the data than in a terminal that has since been closed.
+    reference_check: str | None = None
 
     def datasets(self) -> dict[str, object]:
-        return {
+        out = {
             "version": fct.h5.version,
             "coordinate_base": self.coordinate_base,
             "written_by": f"amethyst-facet {_facet_version()}",
             "recipe": self.recipe,
             "alnbase_run_ids": ",".join(self.run_ids),
         }
+        if self.reference_check:
+            out["reference_check"] = self.reference_check
+        return out
 
 
 def _facet_version() -> str:

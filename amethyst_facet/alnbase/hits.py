@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .recipe import RecipeError
@@ -54,6 +54,11 @@ class Manifest:
     rows: tuple[int, ...]
     contigs: tuple[str, ...]
     only_hits: bool
+    # Every `@SQ` contig with its length, which is what makes a reference FASTA
+    # checkable exactly rather than by sampling; see `verify.check_contigs`.
+    contig_lengths: dict[str, int] = field(default_factory=dict)
+    # The reference index the run itself read, as given on its command line.
+    reference: str | None = None
 
     @classmethod
     def load(cls, path: str | Path) -> "Manifest":
@@ -91,6 +96,11 @@ class Manifest:
             rows=tuple(doc.get("result", {}).get("rows") or ()),
             contigs=tuple(c["name"] for c in doc.get("contigs") or ()),
             only_hits=bool(out.get("only_hits", False)),
+            contig_lengths={
+                c["name"]: int(c.get("length") or 0)
+                for c in doc.get("contigs") or ()
+            },
+            reference=doc.get("reference"),
         )
 
     @property

@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import dataclasses as dc
 import logging
+import os
 from pathlib import Path
 from typing import *
 
@@ -20,9 +21,30 @@ class InvalidDecrement(Exception):
 class H5UserCounter:
     file: h5py.File
     count: int = 0
+    # (st_dev, st_ino) of the file when it was opened. The cache is keyed by
+    # path, and a path is not an identity: a file can be deleted and another
+    # written at the same name while this handle is still cached.
+    identity: Tuple[int, int] | None = None
 
     def __post_init__(self):
         self.increment()
+        if self.identity is None:
+            self.identity = file_identity(self.file.filename)
+
+    def stale(self, path: str | Path) -> bool:
+        """Whether this handle no longer describes the file now at `path`.
+
+        Two ways it can happen, both of which used to be served silently from
+        the cache. The handle may be closed, which a later caller would discover
+        as an obscure error on first use. Or the file may have been deleted, or
+        deleted and rewritten, since it was opened: HDF5 keeps working on the
+        unlinked inode, so writes through such a handle succeed while the path
+        stays absent from the directory -- data written to a file that, as far as
+        anything else on the system is concerned, does not exist.
+        """
+        if not self.file:  # h5py.File is falsy once closed
+            return True
+        return file_identity(path) != self.identity
 
     def increment(self):
         self.count += 1
@@ -55,6 +77,14 @@ handles: Dict[str, H5UserCounter] = dict()
 def handle_key(path: str | Path) -> str:
     return str(Path(path).absolute())
 
+def file_identity(path: str | Path) -> Tuple[int, int] | None:
+    """The filesystem identity of a path, or None if nothing is there."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino)
+
 # h5py modes that grant write access.
 write_modes = frozenset({"r+", "w", "w-", "x", "a"})
 
@@ -85,9 +115,20 @@ def write_version(path: str | Path):
 def close(path: str | Path):
     key = handle_key(path)
     if key in handles:
-        handles[key].decrement()
-        if handles[key].closed_unused():
-            del handles[key]
+        release(key, handles[key])
+
+def release(key: str, counter: H5UserCounter):
+    """Give up one use of a specific handle, closing it when the last goes.
+
+    The counter is passed rather than looked up again, because a caller must only
+    ever decrement the handle it incremented. A handle evicted as stale is still
+    held by whoever abandoned it, and if that caller's cleanup runs later -- at
+    garbage collection, say -- it would otherwise decrement whatever handle now
+    sits at the same path and could close a file another caller is still using.
+    """
+    counter.decrement()
+    if counter.closed_unused() and handles.get(key) is counter:
+        del handles[key]
 
 def close_all():
     """Close every cached handle, whatever its use count.
@@ -109,24 +150,38 @@ def close_all():
 @contextmanager
 def open(path: str | Path, mode: str = "a", *args, **kwargs) -> Generator[h5py.File, None, None]:
     key = handle_key(path)
-    opened = False
+    counter = None
     try:
-        if key not in handles:
+        cached = handles.get(key)
+        if cached is not None and cached.stale(path):
+            logging.debug(
+                f"Dropping the cached handle for {path}: it no longer refers to the "
+                f"file at that path."
+            )
+            try:
+                cached.file.close()
+            except Exception as e:
+                logging.debug(f"Could not close stale handle for {path}: {e}")
+            if handles.get(key) is cached:
+                del handles[key]
+            cached = None
+
+        if cached is None:
             file = h5py.File(path, mode=mode, *args, **kwargs)
-            handles[key] = H5UserCounter(file)
-            opened = True
+            counter = H5UserCounter(file)
+            handles[key] = counter
         else:
             # h5py reports only 'r' or 'r+'. A cached read-only handle cannot
             # serve a request for write access, and silently handing it over
             # produces 'no write intent on file' much later, far from the cause.
-            held = handles[key].file.mode
+            held = cached.file.mode
             if mode in write_modes and held == "r":
                 # Raised before increment, so this caller never became a user
                 # of the handle and must not decrement it on the way out.
                 raise ConflictingMode(path, held, mode)
-            handles[key].increment()
-            opened = True
-        yield handles[key].file
+            cached.increment()
+            counter = cached
+        yield counter.file
     finally:
-        if opened:
-            close(path)
+        if counter is not None:
+            release(key, counter)

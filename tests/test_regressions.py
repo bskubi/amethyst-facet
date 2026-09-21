@@ -417,3 +417,74 @@ def test_delete_runs_in_parallel_and_counts_what_it_removed(cleanup_temp):
         with h5py.File(path) as f:
             assert "/CG/bc1/500" not in f
             assert "/CG/bc1/1" in f
+
+
+# --- the handle cache ---------------------------------------------------------
+
+def handles_module():
+    """The handles *module*.
+
+    `amethyst_facet.h5.handles` is the cache dictionary, which the package's
+    star-import binds over the submodule of the same name, so the module has to
+    be reached through sys.modules.
+    """
+    from importlib import import_module
+
+    return import_module("amethyst_facet.h5.handles")
+
+
+#
+# Cached handles are keyed by path, and a path is not an identity. These two
+# cases produced work that appeared to succeed and left nothing on disk.
+
+def test_a_deleted_file_is_not_served_from_the_handle_cache(cleanup_temp):
+    """HDF5 keeps writing to an unlinked inode, so a handle cached for a path
+    that has since been deleted accepted every write and created no file."""
+    handles = handles_module()
+
+    path = TEMP / "unlinked.h5"
+    abandoned = handles.open(path, mode="w")
+    abandoned.__enter__()  # never released, as an unfinished reader leaves it
+    assert path.exists()
+    path.unlink()
+
+    with handles.open(path, mode="a") as file:
+        file.create_dataset("/metadata/version", data=fct.h5.version)
+
+    assert path.exists(), "the write went to a handle whose file was gone"
+    with h5py.File(path, "r") as file:
+        assert "/metadata/version" in file
+
+
+def test_a_replaced_file_is_not_served_from_the_handle_cache(cleanup_temp):
+    """Same path, different file: the cached handle still pointed at the old one,
+    so a reader saw contents that were no longer there."""
+    handles = handles_module()
+
+    path = TEMP / "replaced.h5"
+    abandoned = handles.open(path, mode="w")
+    abandoned.__enter__()
+    with h5py.File(TEMP / "other.h5", "w") as file:
+        file.create_dataset("/marker", data=1)
+    os.replace(TEMP / "other.h5", path)
+
+    with handles.open(path, mode="r") as file:
+        assert "/marker" in file, "served the handle for the file that was replaced"
+
+
+def test_a_stale_handles_cleanup_cannot_close_the_file_that_replaced_it(cleanup_temp):
+    """The abandoned caller decrements its own handle, not whatever now sits at
+    that path, so its late cleanup cannot close a file someone else is using."""
+    handles = handles_module()
+
+    path = TEMP / "succession.h5"
+    abandoned = handles.open(path, mode="w")
+    abandoned.__enter__()
+    path.unlink()
+
+    with handles.open(path, mode="a") as live:
+        abandoned.__exit__(None, None, None)  # the late cleanup
+        assert live, "the live handle was closed by the abandoned one's cleanup"
+        live.create_dataset("/metadata/version", data=fct.h5.version)
+
+    assert path.exists()

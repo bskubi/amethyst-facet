@@ -11,6 +11,13 @@
 # --hits on the command line overrides this.
 hits = "calls_*_*.parquet"
 
+# A reference FASTA to check the coordinates against before anything is written.
+# The run's contigs must be in it at the same lengths, and a sample of positions
+# must hold the base alnbase read there -- the one check that can catch a shift
+# of one base, which is otherwise invisible in this pipeline and every one
+# downstream. --reference on the command line overrides this.
+# reference = "/refs/hg38.fa"
+
 [context.CG]
 # `c` names the alnbase queries whose hits mean "methylated at this position",
 # `t` those that mean "unmethylated". They become the c and t fields of the

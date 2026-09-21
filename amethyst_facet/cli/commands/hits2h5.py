@@ -20,7 +20,7 @@ import click
 import duckdb
 from loguru import logger
 
-from ...alnbase import write
+from ...alnbase import verify, write
 from ...alnbase.aggregate import UNIT_FRAGMENT, UNIT_READ, ShardAggregator
 from ...alnbase.hits import HitDataset, HitError, compile_barcode
 from ...alnbase.recipe import Recipe, RecipeError
@@ -36,6 +36,7 @@ def aggregate_shard(
     threads: int,
     compression: str | None,
     compression_opts: object,
+    reference_check: str | None = None,
 ):
     """Aggregate one shard into its own H5 plus its slice of the cellInfo tables.
 
@@ -61,6 +62,7 @@ def aggregate_shard(
         provenance = write.Provenance(
             recipe=Path(recipe_path).name,
             run_ids=tuple(sorted({m.run_id for m in dataset.manifests})),
+            reference_check=reference_check,
         )
         h5_path = out_dir / f"{shard.stem}.h5"
         write.write_h5(
@@ -163,6 +165,46 @@ def aggregate_shard(
         "merged afterwards; without this flag a spread cell is an error."
     ),
 )
+@click.option(
+    "--reference", "-r", "reference_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help=(
+        "Reference FASTA to verify the coordinates against before anything is "
+        "written: the run's contigs must be in it at the same lengths, and a "
+        "sample of hit rows must hold the reference base at the position this "
+        "command would write it to. Defaults to the `reference` key of the "
+        "recipe's [input] section."
+    ),
+)
+@click.option(
+    "--verify-sites",
+    type=click.IntRange(min=0),
+    default=2000,
+    show_default=True,
+    help="Positions sampled for the reference check; 0 checks the contigs only.",
+)
+@click.option(
+    "--verify-shards",
+    type=click.IntRange(min=1),
+    default=4,
+    show_default=True,
+    help=(
+        "Shards the sample is drawn from, spread evenly across the run. A shifted "
+        "coordinate is systematic, so a few shards settle it; each extra one is "
+        "another pass over a column of a large file."
+    ),
+)
+@click.option(
+    "--allow-reference-mismatch",
+    is_flag=True,
+    default=False,
+    help=(
+        "Aggregate even when the reference check fails. The positions written are "
+        "then known not to match the reference given, so this is for a run whose "
+        "reference is a near relation of the one the reads were aligned to."
+    ),
+)
 @click.option("--explain", is_flag=True, default=False, help="Describe what the recipe will do and exit.")
 @click.option(
     "--compression", default="gzip", show_default=True,
@@ -181,6 +223,10 @@ def hits2h5(
     memory_budget,
     threads_per_process,
     allow_split_cells,
+    reference_path,
+    verify_sites,
+    verify_shards,
+    allow_reference_mismatch,
     explain,
     compression,
     compression_opts,
@@ -192,6 +238,12 @@ def hits2h5(
     input shard, named after it. Positions are shifted to Amethyst's 1-based
     convention using the coordinate base the alnbase manifest declares, and the
     result is recorded in each file's /metadata/coordinate_base.
+
+    \b
+    Give --reference to check that convention against the genome before anything
+    is written: the run's contigs must be in the FASTA at the same lengths, and a
+    sample of positions must hold the base alnbase read there. A shift of one
+    base is otherwise invisible, in this pipeline and in every one downstream.
 
     \b
     Example:
@@ -225,10 +277,36 @@ def hits2h5(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Check the sharding invariant once, against the data, before any work: the
-    # per-shard result is only exact if each cell lives in exactly one shard.
+    # Both pre-flight checks run before any output is written, and the reference
+    # comes first because it is the cheaper of the two and rules out the fault
+    # that would invalidate everything else.
+    reference_path = reference_path or recipe.reference
+    reference_check = None
     con = duckdb.connect()
     try:
+        if reference_path:
+            try:
+                reference_check = verify.verify_reference(
+                    con, dataset, reference_path,
+                    sites=verify_sites,
+                    max_shards=verify_shards,
+                    strict=not allow_reference_mismatch,
+                )
+            except verify.VerifyError as e:
+                raise click.ClickException(
+                    f"The reference check failed, so nothing was written.\n{e}\n"
+                    f"Pass --allow-reference-mismatch to aggregate anyway."
+                ) from None
+        else:
+            logger.warning(
+                "No reference given, so the coordinates were not verified. A "
+                "one-base shift produces output that looks correct everywhere and "
+                "is wrong at every position; pass --reference genome.fa to check a "
+                "sample of positions against the reference before writing."
+            )
+
+        # The sharding invariant, measured against the data: the per-shard result
+        # is only exact if each cell lives in exactly one shard.
         barcode = compile_barcode(recipe.barcode, dataset.columns)
         dataset.check_cells_are_shard_local(con, barcode, allow_merge=allow_split_cells)
     finally:
@@ -251,6 +329,7 @@ def hits2h5(
         threads=threads_per_process,
         compression=compression,
         compression_opts=compression_opts,
+        reference_check=reference_check,
     )
 
     results, failures = [], {}

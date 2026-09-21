@@ -48,10 +48,13 @@ def recipe(text=RECIPE):
     return Recipe.from_dict(tomllib.loads(text))
 
 
-def write_hits(tmp_path, rows, stem="calls"):
+def write_hits(tmp_path, rows, stem="calls", extra=None, contigs=None, reference=None):
     """Write hit rows as alnbase would: 0-based `refr_pos`, one row per call.
 
-    `rows` are (qname, record_id, barcode, chr, pos, query_name).
+    `rows` are (qname, record_id, barcode, chr, pos, query_name). `extra` adds
+    columns -- `refr_base` and `strand`, for the reference check -- and `contigs`
+    replaces the manifest's contig list, which is what a reference is compared
+    against.
     """
     table = pa.table(
         {
@@ -62,6 +65,7 @@ def write_hits(tmp_path, rows, stem="calls"):
             "XB": pa.array([r[2] for r in rows]),
             "name": pa.array([r[5] for r in rows]),
             "refr_pos": pa.array([r[4] for r in rows], pa.int64()),
+            **(extra or {}),
         }
     )
     name = f"{stem}_0_0.parquet"
@@ -78,7 +82,8 @@ def write_hits(tmp_path, rows, stem="calls"):
                     "fields": ["ref_name", "qname", "XB"],
                     "only_hits": True,
                 },
-                "contigs": [{"name": "chr1", "length": 1000}],
+                "contigs": contigs or [{"name": "chr1", "length": 1000}],
+                "reference": reference,
                 "result": {"rows": [len(rows)]},
             }
         )
