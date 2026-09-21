@@ -124,14 +124,18 @@ def test_agg_v2_to_v2_append_e2e(cleanup_temp):
     step=1
     offset=1
 
+    # The stride anchored at offset+1 would otherwise put its first window at
+    # start=0, which with 1-based positions begins before the first valid
+    # coordinate (and is negative outright for a larger window size). Those
+    # windows are dropped; see UniformWindowsAggregator.start_min.
     expected = pl.DataFrame({
-        "chr":   [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2],
-        "start": [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6],
-        "end":   [2, 3, 4, 5, 6, 7, 8, 2, 3, 4, 5, 6, 7, 8],
-        "c":     [0, 1, 3, 2, 1, 3, 2, 0, 1, 3, 2, 1, 3, 2],
-        "t":     [1, 1, 1, 2, 3, 4, 2, 1, 1, 1, 2, 3, 4, 2],
-        "c_nz":  [0, 1, 2, 1, 1, 2, 1, 0, 1, 2, 1, 1, 2, 1],
-        "t_nz":  [1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 1]
+        "chr":   [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2],
+        "start": [1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6],
+        "end":   [3, 4, 5, 6, 7, 8, 3, 4, 5, 6, 7, 8],
+        "c":     [1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 2],
+        "t":     [1, 1, 2, 3, 4, 2, 1, 1, 2, 3, 4, 2],
+        "c_nz":  [1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 1],
+        "t_nz":  [1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1]
     }).cast({"chr": pl.String})
 
     temp = Path("tests/assets/temp")
@@ -155,14 +159,18 @@ def test_agg_v2_to_v2_append_e2e(cleanup_temp):
         assert values.equals(expected), f"{values} != {expected}"
 
 def test_agg_v2_to_v2_h5_out_e2e(cleanup_temp):
+    # The stride anchored at offset+1 would otherwise put its first window at
+    # start=0, which with 1-based positions begins before the first valid
+    # coordinate (and is negative outright for a larger window size). Those
+    # windows are dropped; see UniformWindowsAggregator.start_min.
     expected = pl.DataFrame({
-        "chr":   [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2],
-        "start": [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6],
-        "end":   [2, 3, 4, 5, 6, 7, 8, 2, 3, 4, 5, 6, 7, 8],
-        "c":     [0, 1, 3, 2, 1, 3, 2, 0, 1, 3, 2, 1, 3, 2],
-        "t":     [1, 1, 1, 2, 3, 4, 2, 1, 1, 1, 2, 3, 4, 2],
-        "c_nz":  [0, 1, 2, 1, 1, 2, 1, 0, 1, 2, 1, 1, 2, 1],
-        "t_nz":  [1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 1]
+        "chr":   [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2],
+        "start": [1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6],
+        "end":   [3, 4, 5, 6, 7, 8, 3, 4, 5, 6, 7, 8],
+        "c":     [1, 3, 2, 1, 3, 2, 1, 3, 2, 1, 3, 2],
+        "t":     [1, 1, 2, 3, 4, 2, 1, 1, 2, 3, 4, 2],
+        "c_nz":  [1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2, 1],
+        "t_nz":  [1, 1, 2, 2, 2, 1, 1, 1, 2, 2, 2, 1]
     }).cast({"chr": pl.String})
 
     temp = Path("tests/assets/temp")

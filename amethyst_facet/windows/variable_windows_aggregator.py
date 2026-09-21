@@ -91,7 +91,7 @@ class VariableWindowsAggregator(WindowsAggregator):
             duplicates = self.windows.group_by("chr", "start", "end")
             duplicates = duplicates.agg(count = pl.len())
             duplicates = duplicates.filter(pl.col.count > 1)
-            raise DuplicateWindows(self.windows, duplicates)
+            raise DuplicateWindows(self.path, duplicates)
 
     def check_chroms(
             self, 

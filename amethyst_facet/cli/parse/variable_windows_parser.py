@@ -44,7 +44,7 @@ class VariableWindowsParser:
             raise InvalidFormat(arg, format) from e
         
         if not (stripped := name.strip()):
-            raise InvalidName(self, arg, format, name, stripped)
+            raise InvalidName(arg, format, name, stripped)
         else:
             name = stripped
 

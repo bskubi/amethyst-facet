@@ -24,6 +24,14 @@ class UniformWindowsAggregator(WindowsAggregator):
     size: int
     step: int = None
     offset: int = 1
+    # Lower bounds on the windows that are kept. start_min defaults to offset in
+    # __post_init__: with a step smaller than the size, the strides are shifted
+    # left of the anchor, so the first window of each stride can begin before
+    # the start of the chromosome (-u 1000:500 yields start=-499), and a
+    # negative genomic coordinate breaks most downstream consumers. Positions
+    # below the first whole window of a stride are simply not covered by that
+    # stride, which is inherent to stepped tiling; they are still covered by the
+    # stride anchored at offset.
     name: str = None
     start_min: int | None = None
     end_min: int | None = None
@@ -41,6 +49,8 @@ class UniformWindowsAggregator(WindowsAggregator):
             raise InvalidStep(self.properties)
         if self.name is None or not self.name.strip():
             self.name = f"{self.size}:{self.step}+{self.offset}"
+        if self.start_min is None:
+            self.start_min = self.offset
 
     def aggregate(
             self,
@@ -67,7 +77,7 @@ class UniformWindowsAggregator(WindowsAggregator):
         # Compute aggregations
         values = self._group_agg_sort(values)
 
-        # Remove negative values
+        # Drop windows that begin before the first coordinate (see start_min)
         if self.start_min is not None and self.end_min is not None:
             values = values.filter((pl.col.start >= self.start_min) & (pl.col.end >= self.end_min))
         elif self.start_min is not None:

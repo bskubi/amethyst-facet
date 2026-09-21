@@ -16,19 +16,49 @@ observations_v2_dtype = [("chr", "S10"), ("pos", "<i8"), ("c", "<i8"), ("t", "<i
 observations_dtype = observations_v2_dtype
 windows_dtype = [("chr", "S10"), ("start", "<i8"), ("end", "<i8"), ("c", "<i8"), ("t", "<i8"), ("c_nz", "<i8"), ("t_nz", "<i8")]
 
+# Amethyst stores chromosome names as fixed-width bytes, so a width has to be
+# chosen when the dataset is created. The dtypes above declare S10 because that
+# fits a primary assembly, but a hardcoded S10 silently truncates longer names,
+# and truncation merges distinct contigs: chr1_KI270706v1_random and
+# chr1_KI270707v1_random both become b"chr1_KI270", after which their
+# observations are summed into the same windows. Every dtype is therefore
+# widened to fit the longest name actually present before a dataset is written.
+chr_min_width = 10
+
+def chr_width(names: Iterable[Any]) -> int:
+    """Byte width wide enough to hold every chromosome name in ``names``."""
+    widest = max(
+        (len(name if isinstance(name, bytes) else str(name).encode()) for name in names),
+        default = 0
+    )
+    return max(chr_min_width, widest)
+
+def sized_dtype(dtype: List[Tuple[str, str]], names: Iterable[Any]) -> List[Tuple[str, str]]:
+    """``dtype`` with its 'chr' field widened to fit every name in ``names``."""
+    width = chr_width(names)
+    return [(field, f"S{width}" if field == "chr" else kind) for field, kind in dtype]
+
 class DatasetException(Exception):
     def __init__(self, dataset: "Dataset", message: str):
-        dataset: Dataset
         message = (
             f"Problem occurred for dataset with context='{dataset.context}', barcode='{dataset.barcode}', name='{dataset.name}', path='{dataset.path}': "
             f"{message}"
         )
-        super().__init__(self)
+        super().__init__(message)
 
 class InvalidWindowsDtype(DatasetException):
     def __init__(self, dataset: "Dataset", dtype: List[Tuple[str, type]]):
         message = (
             f"Attempted invalid conversion from dtype {dtype} to dtype {windows_dtype}.\n"
+        )
+        super().__init__(dataset, message)
+
+class DatasetAlreadyExists(DatasetException):
+    def __init__(self, dataset: "Dataset", path: str | Path):
+        message = (
+            f"{Path(path).absolute()} already contains a dataset at {dataset.h5path}. "
+            f"Pass --overwrite to replace it, choose a different window name, or write to a "
+            f"new file with --h5-out."
         )
         super().__init__(dataset, message)
 
@@ -62,12 +92,16 @@ class Dataset:
             self.data = self.windows
 
     def convert_dtype(self, dtype: List[Tuple[str, type]], from_df: pl.DataFrame = None):
-        logger.debug(f"Converting to dtype {dtype}")
         data = from_df if from_df is not None else self.data
-        if isinstance(data, pl.DataFrame) or data.dtype != dtype:
-            if isinstance(data, pl.DataFrame):
-                data = data.to_numpy(structured=True)
+        if isinstance(data, pl.DataFrame):
+            data = data.to_numpy(structured=True)
+        # Widen 'chr' to the names in hand so that long contig names survive.
+        dtype = sized_dtype(dtype, data["chr"])
+        logger.debug(f"Converting to dtype {dtype}")
+        if data.dtype != np.dtype(dtype):
             new_data = np.zeros(data.shape, dtype=dtype)
+            # Copy by field name, never by position, so that a source whose
+            # fields are ordered differently is still read correctly.
             for name, _ in dtype:
                 new_data[name] = data[name]
         else:
@@ -81,12 +115,26 @@ class Dataset:
         return pd.DataFrame(self.data)
     
     def check_version(self, path: str | Path):
-        version = None
-        try:
-            version = fct.h5.read_version(path)
-            assert fct.h5.version_match(path)
-        except:
-            warnings.warn(f"Amethyst H5 file {path} version='{version}'")
+        """Warn if `path` does not declare the Amethyst format version we write.
+
+        Logged rather than raised through warnings.warn, which de-duplicates by
+        message and location and so reported only the first offending file in a
+        multi-file run; and the cause is named, because "version=None" covers a
+        missing file, a v1 file and an unreadable one alike.
+        """
+        version = fct.h5.read_version(path)
+        if version is None:
+            logger.warning(
+                "Amethyst H5 file {} does not declare /metadata/version. If it is a v1 file, "
+                "convert it with 'facet convert' before running other facet commands on it.",
+                path
+            )
+        elif version != fct.h5.version:
+            logger.warning(
+                "Amethyst H5 file {} declares /metadata/version='{}', but this version of facet "
+                "writes '{}'.",
+                path, version, fct.h5.version
+            )
 
     @property
     def format(self) -> str:
@@ -142,15 +190,24 @@ class Dataset:
             file.create_dataset(h5v1path, data=self.datav1, compression=compression, compression_opts=compression_opts)
             logger.info("Finished writing data to {}::{}", file.filename, h5v1path)
 
-    def writev2(self, path: str | Path | None = None, compression: str | None = "gzip", compression_opts: Any | None = 6, display_sample = False):
+    def writev2(self, path: str | Path | None = None, compression: str | None = "gzip", compression_opts: Any | None = 6, display_sample = False, overwrite: bool = False):
         path = Path(path) if path else self.path
         exists = path.exists()
-        
+
         with fct.h5.open(path) as file:
             if not exists:
                 # Only add metadata version to file when it's first created.
                 fct.h5.write_version(path)
-            
+
+            if self.h5path in file:
+                # h5py's own message for this is "unable to create dataset
+                # (name already exists)", which says nothing about which
+                # dataset or how to proceed.
+                if not overwrite:
+                    raise DatasetAlreadyExists(self, path)
+                logger.info("Replacing existing dataset at {}::{}", file.filename, self.h5path)
+                del file[self.h5path]
+
             data = self.datav2
             logger.info("Writing data with dtype={} to {}::{}", data.dtype, file.filename, self.h5path)
             file.create_dataset(self.h5path, data=data, compression=compression, compression_opts=compression_opts)

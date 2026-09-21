@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from typing import *
 import h5py
+from loguru import logger
 
 class InvalidCompressionArgs(ValueError):
     def __init__(self, compression, compression_opts):
@@ -83,12 +84,18 @@ class CLIOptionsParser:
     def combine_paths_globs(self, paths: List[str | Path], orig_globs: List[str]) -> List[str]:
         paths = list(paths)
         orig_globs = list(orig_globs)
+        globs = []
         try:
-            globs = [glob.glob(it) for it in orig_globs]
-            globs = itertools.chain.from_iterable(globs)
-            globs = list(globs)
+            matched = {it: glob.glob(it) for it in orig_globs}
+            globs = list(itertools.chain.from_iterable(matched.values()))
         except Exception as e:
             raise InvalidGlobs(orig_globs, globs) from e
+
+        # A pattern that matches nothing contributes no files, which otherwise
+        # looks exactly like success with fewer cells in the result.
+        for pattern, files in matched.items():
+            if not files:
+                logger.warning("Glob pattern '{}' matched no files, so it contributed no inputs.", pattern)
 
         try:
             paths = paths + globs
@@ -102,15 +109,18 @@ class CLIOptionsParser:
         filename = filename or ""
         result = []
         if filename.strip():
-            if not Path(filename).exists:
+            # exists() has to be called: the bound method itself is always
+            # truthy, so the missing-file branch never fired and a typo'd path
+            # was reported as an unreadable or malformed file instead.
+            if not Path(filename).exists():
                 raise MissingBarcodeFile(filename)
-            
+
             try:
                 with open(filename) as file:
                     lines = file.readlines()
                     logging.debug(lines)
-                    result = [r.strip() for r in lines]
+                    result = [r.strip() for r in lines if r.strip()]
                     logging.debug(result)
-            except:
-                raise FailedReadBarcodeFile(filename)
+            except Exception as e:
+                raise FailedReadBarcodeFile(filename) from e
         return result

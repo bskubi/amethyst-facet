@@ -17,9 +17,16 @@ from loguru import logger
 from pydantic import BaseModel, FilePath, validate_call, model_validator, Field, BeforeValidator, PlainSerializer, ConfigDict, InstanceOf
 
 import amethyst_facet.errors
+from amethyst_facet.h5.dataset import observations_v2_dtype, sized_dtype
 
 
-AMETHYST_H5_DTYPE: Final = [('chr', 'S10'), ('pos', int), ('t', int), ('c', int)]
+# The field order here has to match amethyst_facet.h5.dataset.observations_v2_dtype,
+# which facet agg and facet convert write, so that every v2 file this package
+# produces has the same layout whichever command produced it. A consumer that
+# reads the compound type positionally rather than by name would otherwise see
+# c and t swapped depending on the file's provenance.
+AMETHYST_H5_DTYPE: Final = observations_v2_dtype
+AMETHYST_H5_COLUMNS: Final = [field for field, _ in AMETHYST_H5_DTYPE]
 AMETHYST_H5_SORT_BY: Final = ["chr", "pos"]
 
 class CovSchema(BaseModel):
@@ -39,21 +46,35 @@ def cov_to_amethyst_data( path_to_cov: FilePath, cov_schema: CovSchema = CovSche
         lexicographically by "chr", then numerically by "pos"
     """
 
-    # 1. Load required data from .cov
+    # 1. Load required data from .cov, in the field order of AMETHYST_H5_DTYPE
     cov_data = np.loadtxt(
         fname = path_to_cov,
         delimiter = cov_schema.delimiter,
-        usecols = [cov_schema.chr, cov_schema.pos, cov_schema.t, cov_schema.c],
+        usecols = [cov_schema.chr, cov_schema.pos, cov_schema.c, cov_schema.t],
         dtype = AMETHYST_H5_DTYPE
     )
-    
+
     # 2. Sort .cov data by chr, then pos within chr
     sorted_cov_data = np.sort(
-        a = cov_data, 
+        a = cov_data,
         order = AMETHYST_H5_SORT_BY
     )
 
     return sorted_cov_data
+
+def to_amethyst_array(data: pl.DataFrame) -> np.ndarray:
+    """Sort a chr/pos/c/t frame into the array layout Amethyst expects.
+
+    Rows are ordered lexicographically by chromosome then numerically by
+    position, because Amethyst records only the first index and the row count
+    for each chromosome and then reads that one contiguous block.
+    """
+    data = data.select(*AMETHYST_H5_COLUMNS).sort(*AMETHYST_H5_SORT_BY)
+    return (
+        data
+        .to_numpy(structured = True)
+        .astype(sized_dtype(AMETHYST_H5_DTYPE, data["chr"]))
+    )
 
 def to_numpy(v: Any) -> np.ndarray:
     if isinstance(v, np.ndarray):
@@ -151,17 +172,13 @@ class CovSource(BaseAmethystDataSource):
             schema[self.cov_schema.c] = ("c", pl.Int64)
             schema = {k: v for k, v in schema}
 
-            data = (
+            data = to_amethyst_array(
                 pl.read_csv(
-                    source = self.path, 
-                    separator = self.cov_schema.delimiter, 
+                    source = self.path,
+                    separator = self.cov_schema.delimiter,
                     schema = schema,
                     has_header = False
                 )
-                .drop("pct")
-                .sort("chr", "pos")
-                .to_numpy(structured=True)
-                .astype(AMETHYST_H5_DTYPE)
             )
 
         else:
@@ -176,7 +193,7 @@ class CovSource(BaseAmethystDataSource):
         )
     
     def source_name(self) -> list[Path]:
-        return [self.cov_path]
+        return [self.path]
 
 class ScaleMethylParquetSource(BaseAmethystDataSource):
     path: FilePath
@@ -191,7 +208,7 @@ class ScaleMethylParquetSource(BaseAmethystDataSource):
         that might be CG, CH, etc. Each context results in a separate AmethystDatasetV2 object.
 
         Returns:
-            Generator[AmethystDatasetV2, None, None]: "chr", "pos", "t", "c" columns from .cov file sorted in ascending order,
+            Generator[AmethystDatasetV2, None, None]: "chr", "pos", "c", "t" columns from the .parquet file sorted in ascending order,
             lexicographically by "chr", then numerically by "pos"
         """
         if load_data:
@@ -199,23 +216,27 @@ class ScaleMethylParquetSource(BaseAmethystDataSource):
             data = (
                 pl.read_parquet(self.path)
                 .rename({"methylated":"c", "unmethylated":"t"})
-                .select("chr", "pos", "t", "c", "context")
+                .select("chr", "pos", "c", "t", "context")
             )
 
-            # Get one dataframe per context
+            # Get one dataframe per context. partition_by(as_dict=True) keys
+            # each group by a tuple of its group-by values, one element per
+            # column, so unwrap the single 'context' value out of it.
             context_dataset_dfs = data.partition_by("context", as_dict=True)
-            for context, dataset_df in context_dataset_dfs.items():
-                # Convert dataframe to sorted numpy array with columns 'chr', 'pos', 't', 'c'
-                data = (
-                    dataset_df
-                    .drop("context")
-                    .sort("chr", "pos")
-                    .to_numpy(structured=True)
-                    .astype(AMETHYST_H5_DTYPE)
-                )
+            for context_key, dataset_df in context_dataset_dfs.items():
+                context = context_key[0] if isinstance(context_key, tuple) else context_key
+
+                # Convert dataframe to sorted numpy array with columns 'chr', 'pos', 'c', 't'
+                data = to_amethyst_array(dataset_df.drop("context"))
 
                 # Yield one dataset per context
-                yield AmethystDatasetV2(context = context, barcode = self.barcode, name = self.name, data = data)
+                yield AmethystDatasetV2(
+                    context = context,
+                    barcode = self.barcode,
+                    name = self.name,
+                    data = data,
+                    data_source = self.data_source
+                )
         else:
             # Yield one dataset per context, but don't return the data
             data = (
@@ -319,7 +340,14 @@ class AmethystH5Inserter(BaseModel):
         """
         log_prefix = "[dry run] " if dry_run else ""
 
-        # Make sure that input sources do not conflict across input sources or with 
+        # mode 'w' replaces the target wholesale, so whatever it holds now is
+        # about to be discarded: its datasets cannot collide with the sources
+        # and its format version does not have to be one we recognise. Only an
+        # append has to reckon with the existing contents.
+        appending = mode != "w"
+        target_exists = target_amethyst_h5_path.exists() and appending
+
+        # Make sure that input sources do not conflict across input sources or with
         # existing datasets in the output H5 file if appending to an existing file
         # and if dataset name conflicts with the target Amethyst H5 object should raise an error.
         self.detect_dataset_name_collisions(
@@ -327,7 +355,7 @@ class AmethystH5Inserter(BaseModel):
                 target_amethyst_h5_path
                 if (
                     source_target_dataset_name_conflict_handler == ConflictHandler.ERROR
-                    and target_amethyst_h5_path.exists()
+                    and target_exists
                 )
                 else None
             )
@@ -337,60 +365,64 @@ class AmethystH5Inserter(BaseModel):
         version_dataset_name = "/metadata/version"
         required_version = "amethyst2.0.0"
         first_written = False
-        if target_amethyst_h5_path.exists():
+        if target_exists:
             with h5py.File(target_amethyst_h5_path, "r") as h5_file:
                 if version_dataset_name not in h5_file:
                     raise ValueError(
                         f"{log_prefix}Target Amethyst H5 file at {target_amethyst_h5_path.absolute()} "
                         "exists but lacks /metadata/version, suggesting it is old V1 format. "
-                        "First convert to V2 with facet convert (see facet convert --help for details). "
+                        "First convert to V2 with facet convert (see facet convert --help for details), "
+                        "or pass --overwrite to replace the file instead of appending to it. "
                     )
-                elif version_string := h5_file[version_dataset_name].asstr()[()] != required_version:
-                    # Load actual /metadata/version string from the target file
-                    
-                    raise ValueError(
-                        f"{log_prefix}Target Amethyst H5 file at {target_amethyst_h5_path.absolute()} "
-                        f"exists but its /metadata/version is {version_string}, which "
-                        f"does not match the required {required_version}."
-                    )
+                else:
+                    version_string = h5_file[version_dataset_name].asstr()[()]
+                    if version_string != required_version:
+                        raise ValueError(
+                            f"{log_prefix}Target Amethyst H5 file at {target_amethyst_h5_path.absolute()} "
+                            f"exists but its /metadata/version is '{version_string}', which "
+                            f"does not match the required {required_version}."
+                        )
 
         logger.info("{}Writing source data to {}.", log_prefix, target_amethyst_h5_path)
 
         if dry_run:
-            mode = "r"
+            # Walk the sources so that unreadable or malformed inputs still
+            # surface, but open nothing: the target may not exist yet, and a
+            # dry run must not create it.
+            for dataset in self.source_combiner.datasets(load_data = True):
+                logger.info("{}Would write {} to {}", log_prefix, dataset, dataset.absolute_name)
+            return
 
         # Sequentially load and insert all datasets into the target H5 file.
         with h5py.File(name = target_amethyst_h5_path, mode = mode) as h5_file:
 
             # Add metadata with Amethyst format version if it doesn't already exist.
-            if version_dataset_name not in h5_file and not dry_run:
+            if version_dataset_name not in h5_file:
                 h5_file.create_dataset(version_dataset_name, data = required_version)
 
             # Iteratively load data from sources and write to the target as new datasets
             for dataset in self.source_combiner.datasets(load_data = True):
                 if dataset.absolute_name in h5_file:
                     if source_target_dataset_name_conflict_handler == ConflictHandler.OVERWRITE:
-                        logger.info("{}original dataset at {}", log_prefix, dataset.absolute_name)
-                        if not dry_run:
-                            del h5_file[dataset.absolute_name]
+                        logger.info("Replacing original dataset at {}", dataset.absolute_name)
+                        del h5_file[dataset.absolute_name]
                     elif source_target_dataset_name_conflict_handler == ConflictHandler.SKIP:
-                        logger.info("{}Skipping write of {} as it is already present in {}", log_prefix, dataset, target_amethyst_h5_path)
+                        logger.info("Skipping write of {} as it is already present in {}", dataset, target_amethyst_h5_path)
                         continue
-                
-                logger.info("{}Writing {} to {}", log_prefix, dataset, dataset.absolute_name)
-                if not dry_run:
-                    h5_file.create_dataset(
-                        name = dataset.absolute_name,
-                        data = dataset.data,
-                        compression = compression,
-                        compression_opts = compression_opts
+
+                logger.info("Writing {} to {}", dataset, dataset.absolute_name)
+                h5_file.create_dataset(
+                    name = dataset.absolute_name,
+                    data = dataset.data,
+                    compression = compression,
+                    compression_opts = compression_opts
+                )
+                if not first_written:
+                    logger.info(
+                        "First dataset written. Here is a sample of it as loaded from the H5 file:\n{}",
+                        pl.from_numpy(h5_file[dataset.absolute_name][:])
                     )
-                    if not first_written:
-                        logger.info(
-                            "First dataset written. Here is a sample of it as loaded from the H5 file:\n{}", 
-                            pl.from_numpy(h5_file[dataset.absolute_name][:])
-                        )
-                        first_written = True
+                    first_written = True
 
     def detect_dataset_name_collisions(self, target_amethyst_h5_path: Path | None = None):
         """Raise an exception if any dataset names collide across the input sources.
@@ -468,11 +500,14 @@ def extract_amethyst_group_from_path(
     # the most recently detected context and barcode
     # so that in case of conflict, the next_path_format
     # strings that generated the conflict can both be displayed.
-    context: str = None
-    context_format: str | None
-    barcode: str = None
-    barcode_format: str | None
-    
+    # barcode_format is the user's --barcode-format template and is never
+    # reassigned here; context_source and barcode_source record which --parse
+    # format produced the value currently held, purely for error messages.
+    context: str | None = None
+    context_source: str | None = None
+    barcode: str | None = None
+    barcode_source: str | None = None
+
     # Iterate through next_path_format strings
     # Extract the named parts from the path string
     # Example:
@@ -491,18 +526,17 @@ def extract_amethyst_group_from_path(
             continue
         
         # 2. Attempt to extract context and ensure it does not conflict.
+        next_context = parsed.named.get("context")
         if context is None:
-            context = parsed.named.get("context")
-        elif next_context := parsed.named.get("context") is not None and context != next_context:
+            context = next_context
+            context_source = next_path_format
+        elif next_context is not None and context != next_context:
             raise ValueError(
-                f"Attempted to parse context from file at absolute path {path_string.absolute()} "
-                f"using input path string {path_string}. However, --parse {context_format} extracted '{context}' "
+                f"Attempted to parse context from file at absolute path {path.absolute()} "
+                f"using input path string {path_string}. However, --parse {context_source} extracted '{context}' "
                 f"while --parse {next_path_format} extracted '{next_context}'. Choose non-conflicting values of --parse "
                 f"or source paths that do not generate this conflict."
             )
-
-        # Store the format string used to extract named parts for debugging
-        context_format = next_path_format
 
         # 3. Attempt to format barcode and ensure it does not conflict.
         # Note that unneeded keys in parsed.named are ignored, but
@@ -510,17 +544,15 @@ def extract_amethyst_group_from_path(
         next_barcode = barcode_format.format(**parsed.named)
         if barcode is None:
             barcode = next_barcode
+            barcode_source = next_path_format
         elif next_barcode is not None and barcode != next_barcode:
             raise ValueError(
                 f"Attempted to parse barcode from file at absolute path {path.absolute()} "
-                f"using input path string {path_string}. However, --parse {barcode_format} extracted '{barcode}' "
+                f"using input path string {path_string}. However, --parse {barcode_source} extracted '{barcode}' "
                 f"while --parse {next_path_format} extracted '{next_barcode}'. Choose non-conflicting values of --parse "
                 f"or source paths that do not generate this conflict."
             )
-        
-        # Store the format string used to generate the barcode.
-        barcode_format = next_path_format
-    
+
     barcode = barcode or default_barcode
     context = context or default_context
     

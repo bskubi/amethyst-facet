@@ -13,12 +13,26 @@ class AmethystH5Converter:
         only_barcodes = parser.read_barcode_file(only_barcodes)
         skip_barcodes = parser.read_barcode_file(skip_barcodes)
 
-        v1reader = fct.h5.ReaderV1(paths, skip={"barcodes":skip_barcodes}, only={"contexts": only_contexts, "barcodes":only_barcodes}, mode="r")
+        # A v1 file has no room for a dataset name -- /context/barcode is itself
+        # the dataset -- so the v2 name for each kind comes from the CLI.
+        # ReaderV1.default_name supplies it, and observations and windows need
+        # different names, so each kind gets its own reader. Without passing it
+        # the --observations and --windows options had no effect, and v1 window
+        # datasets were written to /context/barcode/1, the name reserved for
+        # base-resolution observations.
+        def v1reader(default_name):
+            return fct.h5.ReaderV1(
+                paths,
+                skip = {"barcodes": skip_barcodes},
+                only = {"contexts": only_contexts, "barcodes": only_barcodes},
+                mode = "r",
+                default_name = default_name
+            )
 
-        for observations in v1reader.observations():
-            observations.writev2(h5_out, compression, compression_opts)
-        for windows in v1reader.windows():
-            windows.writev2(h5_out, compression, compression_opts)
+        for dataset in v1reader(observations).observations():
+            dataset.writev2(h5_out, compression, compression_opts)
+        for dataset in v1reader(windows).windows():
+            dataset.writev2(h5_out, compression, compression_opts)
 
 @click.command
 @input_globs

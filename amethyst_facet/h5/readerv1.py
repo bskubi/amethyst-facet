@@ -23,6 +23,7 @@ class ReaderV1(Reader):
 
     def barcodes(self):
         def ignore(it):
+            self.check_format(it)
             if not isinstance(it, h5py.Dataset):
                 return f"not h5py.Dataset (type={type(it)})"
             return False
@@ -33,6 +34,7 @@ class ReaderV1(Reader):
 
     def observations(self):
         def ignore(it):
+            self.check_format(it)
             if not isinstance(it, h5py.Dataset):
                 return f"not h5py.Dataset(type={type(it)})"
             elif not self.is_observations(it):
@@ -45,6 +47,7 @@ class ReaderV1(Reader):
 
     def windows(self):
         def ignore(it):
+            self.check_format(it)
             if not isinstance(it, h5py.Dataset):
                 return f"not h5py.Dataset (type={type(it)})"
             elif not self.is_windows(it):

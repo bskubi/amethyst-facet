@@ -5,6 +5,7 @@ from typing import *
 import warnings
 
 import h5py
+from loguru import logger
 from numpy.typing import NDArray
 
 from .dataset import Dataset
@@ -24,13 +25,24 @@ class ReaderFileMismatch(ReaderException):
         )
         super().__init__(message)
 
+class ReaderMissingFile(ReaderException):
+    def __init__(self, path: str | Path):
+        message = (
+            f"Input Amethyst H5 file {Path(path).absolute()} does not exist. "
+            f"Check the path for typos, and check that any --glob pattern matched the files you expected."
+        )
+        super().__init__(message)
+
 
 @dc.dataclass
 class Reader:
     paths: List[str | Path] = dc.field(default_factory=list)
     skip: Dict[str, Set] = dc.field(default_factory=dict)
     only: Dict[str, Set] = dc.field(default_factory=dict)
-    mode: str = "a"
+    # Read-only by default. Opening an input 'a' creates it when the path is
+    # mistyped, so a typo used to look like a file with nothing in it and the
+    # run reported success; it also makes read-only inputs unusable.
+    mode: str = "r"
     reader_type: str = "Reader"
 
     def __post_init__(self):
@@ -76,8 +88,15 @@ class Reader:
                     yield self.obtain(file_or_group[only_item])
                 elif present:
                     logging.debug(f"Skipped {file_or_group.file.filename}::{file_or_group[only_item].name} (present: {present}, ignored: {ignore_it})")
-                elif not present:
-                    logging.debug(f"Skipped {file_or_group.file.filename}::{only_item} (present: {present}, ignored: {ignore_it})")
+                else:
+                    # Asked for by name and not there: warn rather than log at
+                    # debug, because the usual cause is a typo or a stale list
+                    # and the symptom is otherwise a silently empty result.
+                    logger.warning(
+                        "{} requested by name is not present in {}, so nothing was read for it.",
+                        f"{file_or_group.name.rstrip('/')}/{only_item}",
+                        file_or_group.file.filename
+                    )
         else:
             for h5_item in file_or_group:
                 
@@ -105,14 +124,24 @@ class Reader:
 
         yield from self.read(file, "contexts", ignore)
 
+    def check_format(self, it: h5py.Group | h5py.Dataset):
+        """Raise if what sits under a context belongs to the other format version.
+
+        In v1 a barcode is a Dataset; in v2 it is a Group holding one or more
+        named datasets. Seeing the wrong one means the reader and the file
+        disagree about the format, which is worth an error rather than an
+        empty result.
+        """
+        if isinstance(it, h5py.Dataset) and isinstance(self, fct.h5.ReaderV2):
+            logging.debug("Raising V1-file/ReaderV2 mismatch")
+            raise ReaderFileMismatch(type(self), it.file.filename, "V1")
+        if isinstance(it, h5py.Group) and isinstance(self, fct.h5.ReaderV1):
+            logging.debug("Raising V2-file/ReaderV1 mismatch")
+            raise ReaderFileMismatch(type(self), it.file.filename, "V2")
+
     def context_barcodes(self, context: h5py.Group):
         def ignore(it):
-            if isinstance(it, h5py.Dataset) and type(self) == fct.h5.ReaderV2:
-                logging.debug("Raising V1/ReaderV2 mismatch")
-                raise ReaderFileMismatch(type(self), it.file.filename, "V2")
-            elif isinstance(it, h5py.Group) and type(self) == fct.h5.ReaderV1:
-                logging.debug("Raising V2/ReaderV1 mismatch")
-                raise ReaderFileMismatch(type(self), it.file.filename, "V1")
+            self.check_format(it)
             if not isinstance(it, h5py.Group):
                 return f"not h5py.Group (type={type(it)})"
             return False
@@ -120,6 +149,8 @@ class Reader:
 
     def contexts(self) -> Generator[h5py.Group, None, None]:
         for path in set(self.paths):
+            if not Path(path).exists():
+                raise ReaderMissingFile(path)
             with fct.h5.open(path, mode=self.mode) as file:
                 yield from self.file_contexts(file)
 
