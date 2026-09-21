@@ -1,0 +1,59 @@
+# A recipe for `facet hits2h5`: turn alnbase hit tables into Amethyst H5.
+#
+# Nothing here is built into facet. Contexts are declared, not chosen from a
+# menu, so CG and CH below are just the two everyone starts with; NOMe's GCH, a
+# single CAC, or a non-methylation measure over the same hit rows are written the
+# same way.
+
+[input]
+# The hit tables to aggregate. A glob is expected, and the alnbase manifest
+# beside them is what says the run finished and what coordinate base it used.
+# --hits on the command line overrides this.
+hits = "calls_*_*.parquet"
+
+[context.CG]
+# `c` names the alnbase queries whose hits mean "methylated at this position",
+# `t` those that mean "unmethylated". They become the c and t fields of the
+# Amethyst dataset. Either may instead be a SQL predicate over the hit row.
+c = ["CG"]
+t = ["TG"]
+
+[context.CH]
+c = ["CHG", "CHH"]
+t = ["THG", "THH"]
+
+[cell]
+# A format string over the parquet columns. Use "{RG}.{CB}" to combine a read
+# group with a cell barcode, or any other columns the alnbase run selected.
+barcode = "{XB}"
+
+[read_filter.CH]
+# Reads whose CH methylation is too high are usually incomplete conversion, so
+# they are dropped. How suspicious a given level is depends on how many sites
+# were seen, so the rule is a ladder over the observed CH count: the first rung
+# whose `sites` range matches the read decides it, and the rungs must tile the
+# whole range without gap or overlap.
+#
+# `pass = true` keeps everything on that rung; otherwise `pass` is a predicate
+# over `m` (methylated), `u` (unmethylated), `sites` (m + u) and `level`
+# (m / sites). A predicate can name another context as `CG.level`.
+rules = [
+  { sites = "1-2", pass = true },            # too few sites to judge
+  { sites = "3-5", pass = "m <= 1" },        # one methylated call is tolerable
+  { sites = "6+",  pass = "level < 0.4" },   # premethyst's threshold
+]
+
+[output]
+# Which contexts get base-resolution datasets in the H5. Others are still
+# counted for cellInfo; `facet agg` computes windows from these afterwards.
+h5_contexts = ["CG", "CH"]
+
+# Cells with fewer passing reads than this get no H5 datasets. Every barcode
+# still gets a cellInfo row, so the threshold can be revisited without re-running.
+min_reads = 1000
+
+# cellInfo's columns are positional, and Amethyst names them by position, so
+# which of the contexts above fills each of its two context column pairs has to
+# be stated. These default to contexts literally named CG and CH.
+cellinfo_cg = "CG"
+cellinfo_ch = "CH"

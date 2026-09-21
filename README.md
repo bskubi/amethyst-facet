@@ -26,6 +26,30 @@ facet calls2h5 --parse '{dir}/{barcode}.{context}.cov' cells.h5 ./calls/*.cov
 
 Note that placeholders in `--parse` match across `/`, so anchor the format on the directory (as above) rather than relying on a leading `{ignore}` to stop at the last path separator.
 
+### Ingest alnbase hit tables
+
+`facet hits2h5` aggregates [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — into Amethyst v2 H5 files and a premethyst-style cellInfo table. Unlike `calls2h5`, whose inputs are already per-position counts, this does the aggregation itself: it decides what each read's methylation context is, applies a read filter, collapses overlapping mates, and counts per position and per cell.
+
+```
+facet hits2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
+```
+
+What goes in the recipe rather than on the command line is everything that defines the measurement: the contexts, the cell barcode, the read filter, and which contexts reach the H5. `examples/alnbase_cg_ch.toml` is a commented starting point, and `--explain` describes what a recipe will do without running it.
+
++ **Contexts are declared, not built in.** A context is a name plus the alnbase queries (or a SQL predicate) that mean methylated and unmethylated at a position, so `CG`, `CH`, NOMe's `GCH` and a single `CAC` are all written the same way. The name becomes the H5 group, and `c`/`t` are the Amethyst field names.
++ **The read filter is a ladder over the observed site count.** How suspicious a given methylation level is depends on how many sites the read covered, so rules are keyed by that count — pass everything with 1-2 CH sites, allow one methylated call out of 3-5, require under 40% above that — and the first matching rung decides. The rungs must tile the whole range with no gap or overlap, which is checked when the recipe is read rather than partway through a run.
++ **One output set per input shard.** Each shard becomes `<shard>.h5`, `<shard>.cellInfo.txt` and `<shard>.qc.tsv`. alnbase can partition its output so that every row for a cell lands in one file (`--partition-by CB:Z`), which makes a shard's cells complete in themselves, so nothing has to be merged afterwards and peak memory is set by the largest shard rather than by the whole experiment. That invariant is measured against the data before any work starts; `--allow-split-cells` proceeds anyway, accepting that the per-shard results are then partial.
++ **`--memory-budget` is a total** for the run, divided across `--processes` workers, so it can be sized against the machine rather than multiplied out by hand.
++ **cellInfo lists every barcode**, including those excluded from the H5 by `min_reads`, so the threshold can be revisited without re-running and QC plots see the barcodes that were dropped. It has premethyst's ten positional columns and no header, because Amethyst's `addCellInfo` names them by position. `<shard>.qc.tsv` carries the same numbers with a header and the shard name, for reading.
+
+Only base-resolution data is written; run `facet agg` afterwards for windows.
+
+#### Coordinates
+
+alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-based. The shift is applied once, from the base the manifest declares, rather than from a hardcoded `+1`, and a parquet file with no manifest is refused rather than assumed. The convention of the result is then recorded in the file as `/metadata/coordinate_base`, so a later reader need not take it on trust.
+
+Files written by premethyst, ScaleMethyl or facet before 1.3.0 carry no such dataset. Its absence means "not stated", not "wrong", so it is only ever a warning.
+
 ### Compute Window Aggregations
 
 `facet agg` will add window aggregations to an existing HDF5 file in version 2.0.0 (see below for information on file format conversion).
@@ -72,6 +96,7 @@ Commands:
   calls2h5  Ingest ScaleMethyl pipeline parquet files, plaintext .cov...
   convert   Convert an old Amethyst HDF5 file format to v2.0.0 format
   delete    Delete contexts, barcodes, or datasets from an Amethyst 2.0.0...
+  hits2h5   Aggregate alnbase hit tables into per-shard Amethyst v2.0.0...
   version
 ```
 
