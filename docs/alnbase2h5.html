@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>facet alnbase2h5</title>
+<meta name="description" content="How facet alnbase2h5 turns alnbase hit rows into Amethyst H5: declared contexts, the read filter ladder, mate collapse, and one output set per shard.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .ladder { font-family: var(--mono); font-size: 12.5px; min-width: 460px; }
+  .ladder .axis { display: flex; gap: 3px; margin-bottom: 4px; }
+  .ladder .tick { width: 46px; text-align: center; color: var(--ink-3); font-size: 11px; }
+  .ladder .rung { display: flex; gap: 3px; margin-bottom: 5px; align-items: stretch; }
+  .ladder .span { border-radius: 6px; padding: 6px 4px; text-align: center; border: 1px solid; }
+  .ladder .r1 { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  .ladder .r2 { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  .ladder .r3 { color: var(--alarm); border-color: color-mix(in srgb, var(--alarm) 50%, transparent); background: color-mix(in srgb, var(--alarm) 10%, transparent); }
+  .mates { font-family: var(--mono); font-size: 12px; min-width: 460px; }
+  .mates .lane { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+  .mates .label { width: 84px; color: var(--ink-3); text-align: right; }
+  .mates .bar { height: 16px; border-radius: 4px; background: var(--accent-soft); border: 1px solid var(--accent); }
+  .mates .pos { width: 2px; height: 34px; background: var(--alarm); }
+  .shards { display: flex; flex-wrap: wrap; gap: 10px; }
+  .shards .s { flex: 1 1 150px; border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 12px; font-family: var(--mono); font-size: 12px; background: var(--panel-2); }
+  .shards .s b { display: block; color: var(--accent); margin-bottom: 4px; }
+  .shards .s .out { color: var(--ink-2); line-height: 1.7; }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Command</p>
+<h1>facet alnbase2h5</h1>
+<p class="lede">alnbase reports one row per aligned base that a query matched. This command decides what each read measured, throws away the reads that cannot be trusted, and counts what is left into Amethyst H5 &mdash; one file per input shard.</p>
+
+<pre><code>facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa -p 8</code></pre>
+
+<h2>What happens inside</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; the five steps, per shard</span>
+  <div class="flow">
+    <div class="step"><div class="k">1</div><div class="t">Read hit rows</div><div class="d">One parquet shard, plus the manifest that says the run finished and which coordinate base it used.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">2</div><div class="t">Assign contexts</div><div class="d">Each row's query name decides whether it counts as <code>c</code> or <code>t</code>, in which of your declared contexts.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">3</div><div class="t">Score each read</div><div class="d">Sites, methylated calls and level per read or fragment.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">4</div><div class="t">Apply the filter</div><div class="d">The rung matching that site count decides whether the read survives.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">5</div><div class="t">Count and write</div><div class="d">Per position and per cell, shifted to 1-based, sorted, written.</div></div>
+  </div>
+</div>
+<p class="cap"><b>Unlike <a href="calls2h5.html">calls2h5</a>, the aggregation itself happens here.</b> Its inputs are already per-position counts; these inputs are per-base observations, so which reads to believe is still an open question when the data arrives.</p>
+
+<h2>Follow five rows through</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; in: the hit rows of the generated example</span>
+  <div data-fig="hits"></div>
+  <p style="margin: 16px 0 6px; font-size: 13px; color: var(--ink-3);">out: <code>/CG/AAA/1</code></p>
+  <div data-fig="rows:/CG/AAA/1"></div>
+  <p style="margin: 16px 0 6px; font-size: 13px; color: var(--ink-3);">out: <code>/CG/BBB/1</code></p>
+  <div data-fig="rows:/CG/BBB/1"></div>
+</div>
+<p class="cap"><b>Three things happened between the tables.</b> The query name became a column: <code>CG</code> rows landed in <code>c</code>, <code>TG</code> rows in <code>t</code>. The positions moved by one &mdash; alnbase's <code>100</code> is Amethyst's <code>101</code> &mdash; using the base the manifest declared. And the <code>CHH</code> row vanished from the H5, because this recipe lists only <code>CG</code> in <code>h5_contexts</code>; it is still counted in cellInfo.</p>
+
+<h2>The recipe</h2>
+
+<p>Nothing about CG or CH is built into facet. A context is a name you choose plus the alnbase queries that fill its two counts, so NOMe's <code>GCH</code>, a single <code>CAC</code>, or a measure that has nothing to do with methylation are all written the same way.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 3 &middot; the recipe used for every figure on this page</span>
+  <div data-fig="recipe"></div>
+</div>
+
+<table>
+  <thead><tr><th>section</th><th>what it decides</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">[input]</td><td><code>hits</code> is the glob; <code>reference</code> the FASTA to check against. Both are overridden by the command line.</td></tr>
+    <tr><td class="mono">[context.NAME]</td><td><code>c</code> and <code>t</code> name the alnbase queries meaning methylated and unmethylated. Either may be a SQL predicate over the hit row instead. <code>NAME</code> becomes the H5 group.</td></tr>
+    <tr><td class="mono">[cell]</td><td><code>barcode</code> is a format string over the parquet columns &mdash; <code>"{XB}"</code>, or <code>"{RG}.{CB}"</code> to combine two.</td></tr>
+    <tr><td class="mono">[read_filter.NAME]</td><td>The ladder below, for that context.</td></tr>
+    <tr><td class="mono">[output]</td><td>Which contexts reach the H5, the <code>min_reads</code> cutoff for a cell, and which contexts fill cellInfo's two positional column pairs.</td></tr>
+  </tbody>
+</table>
+
+<p><code>--explain</code> prints what a recipe will do and exits, which is the cheap way to find out whether it says what you meant before spending an hour finding out.</p>
+
+<h2>The read filter is a ladder, not a threshold</h2>
+
+<p>A read with 1 methylated CH call out of 2 is at 50% and means nothing. A read with 40 out of 80 is at the same level and is almost certainly a conversion failure. How suspicious a level is depends on how many sites you saw, so the rule is keyed by that count.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 4 &middot; the CH rungs of the recipe above</span>
+  <div class="ladder">
+    <div class="axis">
+      <span class="tick">1</span><span class="tick">2</span><span class="tick">3</span><span class="tick">4</span>
+      <span class="tick">5</span><span class="tick">6</span><span class="tick">7</span><span class="tick">8+</span>
+    </div>
+    <div class="rung">
+      <span class="span r1" style="width: 95px;">1&ndash;2<br>pass = true</span>
+      <span class="span r2" style="width: 144px;">3&ndash;5<br>pass = m &lt;= 1</span>
+      <span class="span r3" style="flex: 1;">6+<br>pass = level &lt; 0.4</span>
+    </div>
+    <div style="color: var(--ink-3); font-size: 11.5px; margin-top: 8px;">
+      no gap &middot; no overlap &middot; checked when the recipe is read, not partway through the run
+    </div>
+  </div>
+</div>
+<p class="cap"><b>The first rung whose range contains the read's site count decides it.</b> <code>pass = true</code> keeps everything on that rung; otherwise <code>pass</code> is an expression over <code>m</code> (methylated), <code>u</code> (unmethylated), <code>sites</code> (<code>m + u</code>) and <code>level</code> (<code>m / sites</code>), and it may refer to another context as <code>CG.level</code>. If the rungs leave a hole, the recipe is rejected before any file is opened &mdash; a read that matched no rung would otherwise be silently dropped or silently kept, and either is a number you cannot reconstruct afterwards.</p>
+
+<h2>Two mates, one position</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 5 &middot; --unit fragment against --unit read</span>
+  <div class="mates">
+    <div class="lane"><span class="label">mate 1</span><span class="bar" style="width: 220px;"></span></div>
+    <div class="lane"><span class="label">mate 2</span><span class="bar" style="width: 220px; margin-left: 140px;"></span></div>
+    <div class="lane"><span class="label" style="color: var(--alarm);">overlap</span><span class="bar" style="width: 80px; margin-left: 140px; background: color-mix(in srgb, var(--alarm) 14%, transparent); border-color: var(--alarm);"></span></div>
+    <div style="margin-top: 12px; display: flex; gap: 22px; flex-wrap: wrap;">
+      <div><span class="chip ok">--unit fragment</span><div style="margin-top: 6px; color: var(--ink-2);">mates grouped by query name &middot; the overlap contributes <b>one</b> call per position</div></div>
+      <div><span class="chip warn">--unit read</span><div style="margin-top: 6px; color: var(--ink-2);">each record separately &middot; the overlap is counted <b>twice</b></div></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b><code>fragment</code> is the default</b>, because the two mates of a pair are one molecule and the overlapping region is one observation of it, not two. It is also what the read filter applies to: a fragment is scored as a whole rather than as two half-length reads that each fall on a different rung.</p>
+
+<h2>One output set per shard</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 6 &middot; what a run produces</span>
+  <div class="shards">
+    <div class="s"><b>calls_0_0.parquet</b><div class="out">calls_0_0.h5<br>calls_0_0.cellInfo.txt<br>calls_0_0.qc.tsv</div></div>
+    <div class="s"><b>calls_0_1.parquet</b><div class="out">calls_0_1.h5<br>calls_0_1.cellInfo.txt<br>calls_0_1.qc.tsv</div></div>
+    <div class="s"><b>calls_1_0.parquet</b><div class="out">calls_1_0.h5<br>calls_1_0.cellInfo.txt<br>calls_1_0.qc.tsv</div></div>
+  </div>
+</div>
+<p class="cap"><b>Peak memory is set by the largest shard, not by the experiment.</b> That only works if a cell's rows are all in one shard, which is what alnbase's <code>--partition-by CB:Z</code> arranges. facet measures that against the data before starting rather than assuming it: a cell found spread across shards is an error, and <code>--allow-split-cells</code> proceeds on the understanding that those cells' results are then partial and have to be merged afterwards.</p>
+
+<div class="note">
+  <p><strong>An empty shard still gets a file.</strong> A missing output is indistinguishable from a crash; an empty one is a result.</p>
+</div>
+
+<h2>Sizing a run</h2>
+
+<p><code>--memory-budget</code> is a <strong>total</strong> for the run, divided across <code>--processes</code>: <code>--memory-budget 32GB -p 4</code> gives each worker 8GB. <code>--threads-per-process</code> is per worker, so multiply by <code>--processes</code> for the real thread count. Both are stated this way round so a run can be sized against the machine rather than multiplied out by hand &mdash; which matters most on a cluster node running several samples at once.</p>
+
+<h2>Every option</h2>
+<div data-fig="options:alnbase2h5"></div>
+<p class="cap">Read out of the command definition by <code>docs/figures/build.py</code>, so this table cannot drift from <code>--help</code>.</p>
+
+<div class="note warn">
+  <p><strong>Before a long run, give it <code>--reference</code>.</strong> A one-base shift produces files that are complete, plausible and wrong, and nothing downstream can detect it. <a href="coordinates.html">How the check works &rarr;</a></p>
+</div>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("alnbase2h5");</script>
+</body>
+</html>

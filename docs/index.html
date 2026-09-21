@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>amethyst-facet</title>
+<meta name="description" content="What amethyst-facet does: getting methylation calls into Amethyst v2 HDF5, aggregating them into windows, and checking the coordinates before you trust them.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Documentation</p>
+<h1>amethyst-facet</h1>
+<p class="lede">Get single-cell methylation calls into the HDF5 format Amethyst reads, aggregate them into windows, and find out whether the coordinates are where you think they are.</p>
+
+<h2>Where facet sits</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; the pipeline</span>
+  <div class="flow">
+    <div class="step"><div class="k">upstream</div><div class="t">Aligned reads</div><div class="d">BAM from Bismark, BSBolt, bwa-meth&hellip;</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">upstream</div><div class="t">alnbase</div><div class="d">One parquet row per aligned base a query matched, plus a manifest.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step" style="border-color: var(--accent);"><div class="k">facet</div><div class="t">alnbase2h5</div><div class="d">Contexts, read filter, mate collapse, per-cell counts &rarr; H5 + cellInfo.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step" style="border-color: var(--accent);"><div class="k">facet</div><div class="t">agg</div><div class="d">Window sums over the base-resolution datasets.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">downstream</div><div class="t">Amethyst in R</div><div class="d">Indexing, clustering, DMRs, plots.</div></div>
+  </div>
+  <div class="flow" style="margin-top: 10px;">
+    <div class="step" style="flex: 0 1 300px;"><div class="k">other entry</div><div class="t">calls2h5</div><div class="d">Already have per-position counts &mdash; ScaleMethyl parquet, <code>.cov</code>, or older Amethyst H5? Start here instead.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step" style="flex: 0 1 220px;"><div class="k">facet</div><div class="t">convert, delete</div><div class="d">Bring v1 files to v2; remove contexts, cells or window sets.</div></div>
+  </div>
+</div>
+<p class="cap"><b>Two ways in, one way on.</b> Both ingest commands produce the same thing: base-resolution datasets at <code>/context/barcode/1</code>. Everything after that &mdash; windows, deletion, conversion &mdash; works on that shape regardless of which command wrote it.</p>
+
+<h2>The commands</h2>
+<div data-fig="commands"></div>
+<p class="cap">Summaries here are read out of the code by <code>docs/figures/build.py</code>, so they are the same words <code>facet &lt;command&gt; --help</code> prints.</p>
+
+<h2>Install</h2>
+<pre><code>mamba create -n facet python=3.12 pip &amp;&amp; mamba activate facet &amp;&amp; pip install amethyst-facet</code></pre>
+<p class="cap">Python 3.12 or newer. numpy 1.26+ and numpy 2 both work. <code>facet version</code> prints the build that wrote your files &mdash; it is also recorded in every file, as <code>/metadata/written_by</code>.</p>
+
+<h2>A tour in four commands</h2>
+
+<h3>1. Ingest</h3>
+<pre><code>facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa -p 8</code></pre>
+<p class="cap">One H5, one cellInfo and one QC table per input shard. <code>-r</code> checks the coordinates against the reference <b>before</b> the aggregation runs. <a href="alnbase2h5.html">How it works &rarr;</a></p>
+
+<h3>2. Windows</h3>
+<pre><code>facet agg -u 500 -u step_1000=1000:250 -p 8 -g 'h5/*.h5'</code></pre>
+<p class="cap">Adds window sums alongside the base-resolution data in the same files. Half-open windows, named so you can keep several schemes side by side. <a href="agg.html">How it works &rarr;</a></p>
+
+<h3>3. Check what you have</h3>
+<pre><code>facet alnbase2h5 --recipe cg_ch.toml --explain      <span class="cm"># describe the recipe, run nothing</span>
+h5ls -r h5/calls_0_0.h5                             <span class="cm"># the tree, as facet wrote it</span></code></pre>
+<p class="cap">The file records what made it and under which conventions. <a href="format.html">What is in a file &rarr;</a></p>
+
+<h3>4. Tidy up</h3>
+<pre><code>facet delete dataset 500 h5/*.h5</code></pre>
+<p class="cap">Drops a window set from every context and cell. <a href="manage.html">convert and delete &rarr;</a></p>
+
+<h2>What facet deliberately does not do</h2>
+<ul>
+  <li><b>Call methylation.</b> Deciding which reference base a read column matched is alnbase's job, or your aligner's. facet counts what it is given.</li>
+  <li><b>Filter reads by alignment quality.</b> Flags, MAPQ and duplicates belong upstream, in samtools or the aligner. The one filter facet applies is the methylation-level rung ladder, because that depends on the counts it just computed.</li>
+  <li><b>Analyse.</b> Clustering, DMRs and plotting are Amethyst's, in R. facet stops at the file Amethyst opens.</li>
+</ul>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("index");</script>
+</body>
+</html>

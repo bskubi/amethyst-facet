@@ -1,5 +1,16 @@
 **Facet** is an efficient utility for computing window aggregations on Amethyst HDF5 files produced via the [premethyst](https://github.com/adeylab/premethyst) pipeline.
 
+### Documentation
+
+Illustrated documentation lives in [`docs/`](docs/): open `docs/index.html` in a browser, from a
+checkout or from GitHub Pages. It covers [the file format](docs/format.html), each command, and
+[coordinates and the reference check](docs/coordinates.html).
+
+The figures showing the H5 layout, the field widths and the command surface are generated, not
+drawn: `python docs/figures/build.py` runs facet on a small fixture and rewrites
+`docs/figures/generated.js` from the result, so a figure cannot quietly disagree with the code.
+`tests/test_docs.py` fails if the commands or options it recorded have since changed.
+
 
 ### Create environment
 

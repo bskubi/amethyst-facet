@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>facet agg</title>
+<meta name="description" content="How facet agg computes window sums over base-resolution Amethyst datasets: the window spec grammar, half-open bounds, c_nz and t_nz, and in-place versus one output file.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .spec { font-family: var(--mono); font-size: 15px; display: flex; flex-wrap: wrap; gap: 3px; align-items: stretch; }
+  .spec .p { padding: 8px 11px; border-radius: 8px; border: 1px solid var(--rule); background: var(--panel-2); text-align: center; }
+  .spec .p small { display: block; font-size: 10.5px; color: var(--ink-3); margin-top: 3px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .spec .req { border-color: var(--accent); background: var(--accent-soft); }
+  .spec .sep { align-self: center; color: var(--ink-3); }
+  .win { font-family: var(--mono); font-size: 12px; min-width: 470px; }
+  .win .axis { position: relative; height: 22px; border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
+  .win .site { position: absolute; top: 4px; width: 10px; text-align: center; color: var(--bC); }
+  .win .band { display: inline-block; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 4px 0; text-align: center; margin-right: 3px; }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Command</p>
+<h1>facet agg</h1>
+<p class="lede">Sum base-resolution observations into windows, alongside the data they came from, under a name you choose &mdash; so several window schemes can live in one file at once.</p>
+
+<pre><code>facet agg -u 500 -u step_1000=1000:250 -p 8 -g 'h5/*.h5'</code></pre>
+
+<h2>What a window row holds</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; from positions to a window</span>
+  <div class="win">
+    <div class="axis">
+      <span class="site" style="left: 4%;">C</span>
+      <span class="site" style="left: 19%;">C</span>
+      <span class="site" style="left: 23%;">C</span>
+      <span class="site" style="left: 58%;">C</span>
+      <span class="site" style="left: 86%;">C</span>
+    </div>
+    <div>
+      <span class="band" style="width: 48%;">1 &le; pos &lt; 501</span><span class="band" style="width: 48%;">501 &le; pos &lt; 1001</span>
+    </div>
+    <div style="margin-top: 14px; color: var(--ink-2);">
+      c, t &nbsp;&mdash;&nbsp; sums of the methylated and unmethylated counts in the window<br>
+      c_nz, t_nz &nbsp;&mdash;&nbsp; how many <em>positions</em> contributed a nonzero count
+    </div>
+  </div>
+</div>
+<p class="cap"><b>Windows are half-open</b>, so a position belongs to exactly one window of a scheme and no boundary is double-counted. <code>c_nz</code> and <code>t_nz</code> are what distinguish one position covered forty times from forty positions covered once &mdash; the same <code>c</code>, very different evidence, and in single-cell data the difference is routine.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; the window dataset, as written</span>
+  <div data-fig="bytes:/CG/AAA/windows_500"></div>
+  <div style="height: 14px;"></div>
+  <div data-fig="rows:/CG/AAA/windows_500"></div>
+</div>
+<p class="cap">From the generated example: one CG position methylated and one unmethylated inside the first 500bp, so <code>c = 1, t = 1</code> with both <code>_nz</code> counts at 1. Only windows holding at least one observation are written.</p>
+
+<h2>Naming a scheme</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 3 &middot; the -u grammar</span>
+  <div class="spec">
+    <span class="p">step_1000<small>name</small></span>
+    <span class="sep">=</span>
+    <span class="p req">1000<small>size</small></span>
+    <span class="sep">:</span>
+    <span class="p">250<small>step</small></span>
+    <span class="sep">+</span>
+    <span class="p">1<small>offset</small></span>
+  </div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    Only the size is required. Step defaults to the size, giving non-overlapping windows; offset defaults to 1, matching Amethyst's 1-based positions; the name defaults to <code>{size}:{step}+{offset}</code>.
+  </p>
+</div>
+
+<table>
+  <thead><tr><th>written as</th><th>means</th><th>lands at</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">-u 500</td><td>500bp, non-overlapping, from position 1</td><td class="mono">/CG/&lt;cell&gt;/500:500+1</td></tr>
+    <tr><td class="mono">-u 10000=10000</td><td>the same, under a tidier name</td><td class="mono">/CG/&lt;cell&gt;/10000</td></tr>
+    <tr><td class="mono">-u step_1000=1000:250</td><td>1kb windows sliding by 250bp</td><td class="mono">/CG/&lt;cell&gt;/step_1000</td></tr>
+    <tr><td class="mono">-w peaks=peaks.bed</td><td>windows read from a file with <code>chr</code>, <code>start</code>, <code>end</code> columns</td><td class="mono">/CG/&lt;cell&gt;/peaks</td></tr>
+  </tbody>
+</table>
+<p class="cap">Variable windows come from any columnar file DuckDB's <code>read_csv</code> can sniff &mdash; CSV, TSV, whatever your peak caller wrote &mdash; provided it has a header naming <code>chr</code>, <code>start</code> and <code>end</code>.</p>
+
+<h2>In place, or into one new file</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 4 &middot; where the results go, and what that costs</span>
+  <div class="flow">
+    <div class="step" style="flex: 1 1 280px;">
+      <div class="k">default</div>
+      <div class="t">Appended to each input</div>
+      <div class="d">Every file gains its window datasets beside its base-resolution ones. Files are independent, so <code>-p 8</code> really does work on eight at once.</div>
+    </div>
+    <div class="step" style="flex: 1 1 280px;">
+      <div class="k">--h5-out</div>
+      <div class="t">All into one file</div>
+      <div class="d">Every input writes to the same output, so aggregation is <b>serial</b> however many processes you ask for.</div>
+    </div>
+  </div>
+</div>
+<p class="cap">This is the trade worth knowing before a large run: the parallel path is the one that leaves your results spread across the files they came from.</p>
+
+<div class="note">
+  <p><strong><code>--overwrite</code> is off by default.</strong> A window name already present in the file is an error, so re-running does not silently replace results that are already there &mdash; which matters when the second run used a different filter and you would rather find out than not.</p>
+</div>
+
+<h2>Choosing what to aggregate</h2>
+
+<table>
+  <thead><tr><th>option</th><th></th></tr></thead>
+  <tbody>
+    <tr><td class="mono">-c, --only-contexts</td><td>Only these contexts, repeatable: <code>-c CG -c CH</code>. All of them if unset.</td></tr>
+    <tr><td class="mono">--only-barcodes / --skip-barcodes</td><td>Newline-separated barcode files. Skip wins where the two disagree.</td></tr>
+    <tr><td class="mono">--only-observations</td><td>Which base-resolution dataset to read, if not <code>1</code>.</td></tr>
+    <tr><td class="mono">-g, --glob</td><td>Input globs, repeatable, combined with any paths given as arguments.</td></tr>
+  </tbody>
+</table>
+
+<h2>Every option</h2>
+<div data-fig="options:agg"></div>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("agg");</script>
+</body>
+</html>

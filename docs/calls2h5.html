@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>facet calls2h5</title>
+<meta name="description" content="How facet calls2h5 ingests ScaleMethyl parquet, plaintext .cov and existing Amethyst H5 into Amethyst v2, and how context and barcode are parsed from paths.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .cols { display: flex; gap: 3px; font-family: var(--mono); font-size: 12px; min-width: 460px; }
+  .cols .c { flex: 1; text-align: center; padding: 7px 4px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel-2); }
+  .cols .c small { display: block; color: var(--ink-3); font-size: 10.5px; }
+  .cols .c.t { border-color: var(--alt); background: color-mix(in srgb, var(--alt) 12%, transparent); }
+  .cols .c.m { border-color: var(--accent); background: var(--accent-soft); }
+  .parse { font-family: var(--mono); font-size: 13px; line-height: 2.1; }
+  .parse .ph { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 5px; padding: 2px 5px; color: var(--accent); }
+  .parse .lit { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Command</p>
+<h1>facet calls2h5</h1>
+<p class="lede">For data that is already counted per position: ScaleMethyl parquet, plaintext <code>.cov</code>, or existing Amethyst H5 files you want combined into one.</p>
+
+<pre><code>facet calls2h5 --parse '{dir}/{barcode}.{context}.cov' cells.h5 ./calls/*.cov</code></pre>
+
+<h2>Three kinds of input</h2>
+
+<table>
+  <thead><tr><th>input</th><th>what facet does with it</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">.parquet</td><td>Assumed to be from the ScaleMethyl pipeline, which carries its own <code>context</code> column &mdash; so one file becomes one dataset per context in it.</td></tr>
+    <tr><td class="mono">.cov / .cov.gz</td><td>The Adey lab's five-column tab-separated format. Gzipped input is often faster as well as smaller.</td></tr>
+    <tr><td class="mono">.h5</td><td>An existing Amethyst v2 file, which is how several are combined into one.</td></tr>
+  </tbody>
+</table>
+
+<h2>The column order trap</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; the same two numbers, opposite ways round</span>
+  <div style="font-size: 12px; color: var(--ink-3); font-family: var(--mono); margin-bottom: 6px;">.cov, as premethyst writes it</div>
+  <div class="cols">
+    <div class="c">chr<small>0</small></div>
+    <div class="c">pos<small>1</small></div>
+    <div class="c">pct<small>2</small></div>
+    <div class="c t">t<small>3 &middot; unmethylated</small></div>
+    <div class="c m">c<small>4 &middot; methylated</small></div>
+  </div>
+  <div style="font-size: 12px; color: var(--ink-3); font-family: var(--mono); margin: 16px 0 6px;">Amethyst v2 observation row</div>
+  <div class="cols">
+    <div class="c">chr<small>0</small></div>
+    <div class="c">pos<small>1</small></div>
+    <div class="c m">c<small>2 &middot; methylated</small></div>
+    <div class="c t">t<small>3 &middot; unmethylated</small></div>
+  </div>
+</div>
+<p class="cap"><b>The two formats put <code>c</code> and <code>t</code> in opposite orders</b>, and both columns are plain integers, so swapping them is invisible: a site at 20% methylation reads back at 80%, every file writes, every plot renders. Use the <code>--cov-*-col</code> options if your <code>.cov</code> files order their columns differently &mdash; and check one known site afterwards rather than assuming.</p>
+
+<h2>Context and barcode come from the path</h2>
+
+<p>An Amethyst dataset lives at <code>/context/barcode/name</code>, and a <code>.cov</code> file contains neither of those. <code>--parse</code> takes them out of the path.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; a parse pattern against a real path</span>
+  <div class="parse">
+    <div><span class="lit">./sources/cov/</span><span class="ph">ACTG_CATA_TTAA</span><span class="lit">.</span><span class="ph">CG</span><span class="lit">.cov</span></div>
+    <div><span class="lit">'{dir}/</span><span class="ph">{barcode}</span><span class="lit">.</span><span class="ph">{context}</span><span class="lit">.cov'</span></div>
+    <div style="margin-top: 10px; color: var(--ink-2); font-size: 12.5px;">&rarr; /CG/ACTG_CATA_TTAA/1</div>
+  </div>
+</div>
+
+<ul>
+  <li><code>{context}</code> is used exactly as captured. Anything else is a barcode part, assembled by <code>--barcode-format</code>: <code>--parse '{d}/{b1}.{b2}.{b3}.{context}.cov' --barcode-format '{b1}_{b2}_{b3}'</code>.</li>
+  <li><code>--parse</code> is repeatable. A pattern that does not match a given file is ignored; two patterns that match one file and disagree is an error, not a coin toss.</li>
+  <li>Files that yield nothing fall back to <code>--default-context</code> and <code>--default-barcode</code>.</li>
+</ul>
+
+<div class="note warn">
+  <p><strong>Placeholders match across <code>/</code>.</strong> So anchor the pattern on a directory, as <code>{dir}/{barcode}.{context}.cov</code> does, rather than expecting a leading <code>{ignore}</code> to stop at the last path separator &mdash; it will happily swallow the whole path.</p>
+</div>
+
+<h2>Writing into an existing file</h2>
+
+<table>
+  <thead><tr><th>option</th><th></th></tr></thead>
+  <tbody>
+    <tr><td class="mono">--overwrite</td><td>The default: replace the target file.</td></tr>
+    <tr><td class="mono">--append</td><td>Add to it, keeping what is there.</td></tr>
+    <tr><td class="mono">--source-target-dataset-name-conflict-handler</td><td>What happens when an appended dataset path already exists: <code>ERROR</code> (default), <code>OVERWRITE</code> or <code>SKIP</code>. Two <em>source</em> files claiming one path is always an error.</td></tr>
+    <tr><td class="mono">--dry-run</td><td>Read everything, report what would be written, change nothing.</td></tr>
+  </tbody>
+</table>
+
+<h2>Every option</h2>
+<div data-fig="options:calls2h5"></div>
+
+<div class="note">
+  <p>Starting from alnbase hit rows instead of per-position counts? That is <a href="alnbase2h5.html">facet alnbase2h5</a>, which does the aggregation as well as the writing.</p>
+</div>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("calls2h5");</script>
+</body>
+</html>

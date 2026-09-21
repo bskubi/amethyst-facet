@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>facet convert and delete</title>
+<meta name="description" content="Bringing Amethyst v1 files forward to v2 with facet convert, and removing contexts, cells or window sets with facet delete.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .vmap { display: grid; grid-template-columns: 1fr 34px 1fr; gap: 10px; align-items: center; font-family: var(--mono); font-size: 12.5px; }
+  .vmap .box { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; background: var(--panel-2); }
+  .vmap .box.new { border-color: var(--accent); background: var(--accent-soft); }
+  .vmap .box small { display: block; color: var(--ink-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 5px; }
+  .vmap .to { text-align: center; color: var(--ink-3); }
+  .del { font-family: var(--mono); font-size: 12.5px; line-height: 1.9; }
+  .del .gone { color: var(--alarm); text-decoration: line-through; }
+  .del .kept { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Commands</p>
+<h1>convert and delete</h1>
+<p class="lede">Two housekeeping commands: one brings old files forward, the other takes things out of current ones.</p>
+
+<h2>facet convert</h2>
+
+<pre><code>facet convert v2.h5 old1.h5 old2.h5</code></pre>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; what changes between v1 and v2</span>
+  <div class="vmap">
+    <div class="box"><small>v1</small>/CG/AAACCTGAGA<br><span style="color: var(--ink-3);">chr, pos, pct, c, t</span></div>
+    <div class="to">&rarr;</div>
+    <div class="box new"><small>v2</small>/CG/AAACCTGAGA/1<br><span style="color: var(--ink-3);">chr, pos, c, t</span></div>
+  </div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    The observations move down a level, into a dataset named <code>1</code> by convention, and <code>pct</code> is dropped: it is <code>c / (c + t)</code>, stored redundantly at eight bytes a row. A <code>/metadata/version</code> dataset is added, so the result can say what it is.
+  </p>
+</div>
+
+<ul>
+  <li>Several inputs are appended into the one output. The same <code>/context/barcode</code> arriving from two inputs is an error &mdash; facet will not guess which one you meant.</li>
+  <li><code>-n</code> renames the observations dataset from <code>1</code>; <code>-w</code> names the windows dataset for v1 files that carry them.</li>
+  <li><code>-c</code>, <code>--only-barcodes</code> and <code>--skip-barcodes</code> narrow what is brought across, the same way they do in <a href="agg.html">agg</a>.</li>
+</ul>
+
+<div data-fig="options:convert"></div>
+
+<h2>facet delete</h2>
+
+<pre><code>facet delete dataset 500 demo.h5      <span class="cm"># every window set named 500, in every context and cell</span>
+facet delete context CH 'h5/*.h5'     <span class="cm"># the whole CH group</span>
+facet delete barcode AAACCTGAGA h5/*  <span class="cm"># that cell, from every context</span></code></pre>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; facet delete dataset 500</span>
+  <div class="del">
+    <div>/CG/AAA/<span class="kept">1</span></div>
+    <div>/CG/AAA/<span class="gone">500</span></div>
+    <div>/CG/AAA/<span class="kept">10000</span></div>
+    <div>/CG/BBB/<span class="gone">500</span></div>
+    <div>/CH/AAA/<span class="gone">500</span></div>
+  </div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    The first argument is the <em>kind</em> of object &mdash; <code>context</code>, <code>barcode</code> or <code>dataset</code>, case sensitive &mdash; and the second is its name. Names that are not present are skipped rather than reported as failures.
+  </p>
+</div>
+
+<div class="note warn">
+  <p><strong>The file will not get smaller.</strong> HDF5 does not return freed storage to the filesystem, so a deletion frees space inside the file for reuse and nothing outside it. Run <code>h5repack in.h5 out.h5</code> afterwards to actually reclaim it.</p>
+</div>
+
+<div data-fig="options:delete"></div>
+
+<h2>facet version</h2>
+
+<pre><code>facet version</code></pre>
+
+<p>Prints the version that is running. It is worth knowing that this is not simply what <code>pip</code> recorded: an editable install keeps reporting the version it was installed at however far the source has moved on, so facet compares the installed metadata against the <code>pyproject.toml</code> it is running from and warns if they disagree, preferring the source. The same string is written into every file as <code>/metadata/written_by</code>, which is what lets a result be attributed to a build months later.</p>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("manage");</script>
+</body>
+</html>

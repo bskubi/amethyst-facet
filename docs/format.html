@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Amethyst v2 file</title>
+<meta name="description" content="What is inside an Amethyst v2 HDF5 file: the path convention, the compound row layout, why row order matters, the metadata facet records, and the cellInfo columns.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .path-parts { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--mono); font-size: 15px; }
+  .path-parts .p { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--rule); background: var(--panel-2); text-align: center; }
+  .path-parts .p small { display: block; font-size: 11px; color: var(--ink-3); margin-top: 3px; letter-spacing: 0.04em; text-transform: uppercase; }
+  .path-parts .sep { align-self: center; color: var(--ink-3); }
+  .path-parts .ctx { border-color: var(--accent); background: var(--accent-soft); }
+  .trunc { font-family: var(--mono); font-size: 13px; }
+  .trunc .name { display: inline-block; }
+  .trunc .keep { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 5px 0 0 5px; padding: 3px 4px; }
+  .trunc .cut { color: var(--ink-3); text-decoration: line-through; border: 1px dashed var(--rule); border-left: 0; border-radius: 0 5px 5px 0; padding: 3px 4px; }
+  .trunc tr td { padding: 9px 10px; border-bottom: 0; }
+  .order { font-family: var(--mono); font-size: 12.5px; }
+  .order .slot { display: inline-block; width: 54px; text-align: center; padding: 4px 0; border: 1px solid var(--rule); border-radius: 5px; margin: 2px; }
+  .order .slot.take { background: var(--accent-soft); border-color: var(--accent); }
+  .order .slot.wrong { background: color-mix(in srgb, var(--alarm) 14%, transparent); border-color: var(--alarm); }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">The format</p>
+<h1>What is inside an Amethyst v2 file</h1>
+<p class="lede">One HDF5 file holds many cells. Every dataset in it is a flat table of counts, and its position in the tree &mdash; not any column &mdash; says which cell and which methylation context it belongs to.</p>
+
+<h2>The path is the metadata</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; how a dataset is addressed</span>
+  <div class="path-parts">
+    <span class="sep">/</span>
+    <span class="p ctx">CG<small>context</small></span>
+    <span class="sep">/</span>
+    <span class="p">AAACCTGAGA<small>cell barcode</small></span>
+    <span class="sep">/</span>
+    <span class="p">1<small>dataset name</small></span>
+  </div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    <code>1</code> is the conventional name for unaggregated base-resolution observations. Any other name is a window set: <code>500</code>, <code>10000:5000+1</code>, <code>step_1000</code> &mdash; whatever <code>facet agg</code> was told to call it.
+  </p>
+</div>
+<p class="cap"><b>There is no cell column and no context column.</b> A row knows nothing about which cell it came from, which is what makes a cell cheap to read on its own and what makes the tree the only index there is.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; a real file, as facet just wrote it</span>
+  <div data-fig="h5-tree"></div>
+</div>
+<p class="cap">Generated, not drawn: <code>docs/figures/build.py</code> runs <code>facet alnbase2h5</code> on five hit rows across two cells, then <code>facet agg -u windows_500=500</code>, and reports the tree of the file that came out. Two cells, one context written, one window set, and a <code>/metadata</code> group.</p>
+
+<h2>A row is a fixed-width record</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 3 &middot; base-resolution observations</span>
+  <div data-fig="bytes:/CG/AAA/1"></div>
+  <div style="height: 18px;"></div>
+  <div data-fig="bytes:/CG/BBB/1"></div>
+</div>
+<p class="cap"><b>Both datasets are in the same file, and their <code>chr</code> fields are different widths.</b> HDF5 compound types store strings at a fixed byte width chosen when the dataset is created, so facet sizes each one to the longest contig name that dataset actually contains: cell <code>AAA</code> only has <code>chr1</code>, cell <code>BBB</code> also has <code>chr1_KI270706v1_random</code>. Readers are unaffected &mdash; rhdf5 hands R a character column of whatever width the file declares.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 4 &middot; window sums</span>
+  <div data-fig="bytes:/CG/AAA/windows_500"></div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    Windows are half-open: a window covers <code>start &le; pos &lt; end</code>. <code>c</code> and <code>t</code> are the sums over the window; <code>c_nz</code> and <code>t_nz</code> count how many <em>positions</em> in it were nonzero, which is what separates one deeply covered site from many shallow ones.
+  </p>
+</div>
+<p class="cap">Only windows containing at least one observation are written, so a window set over sparse single-cell data stays small.</p>
+
+<h3>The fixed width used to be a bug</h3>
+
+<div class="fig">
+  <span class="fig-num">Figure 5 &middot; what a hardcoded ten bytes does</span>
+  <table class="trunc">
+    <tr>
+      <td><span class="name"><span class="keep">chr1_KI270</span><span class="cut">706v1_random</span></span></td>
+      <td>&rarr;</td>
+      <td><code>b"chr1_KI270"</code></td>
+      <td rowspan="2" style="vertical-align: middle;"><span class="chip alarm">same key &rarr; counts summed together</span></td>
+    </tr>
+    <tr>
+      <td><span class="name"><span class="keep">chr1_KI270</span><span class="cut">707v1_random</span></span></td>
+      <td>&rarr;</td>
+      <td><code>b"chr1_KI270"</code></td>
+    </tr>
+  </table>
+</div>
+<p class="cap"><b>Two distinct contigs, one key, and no error anywhere.</b> premethyst's ingest declared <code>('chr', 'S10')</code>, and facet's dtypes inherited it until 1.3.0. Truncation is silent: the file writes, the counts are plausible, and two unrelated contigs are quietly added together. Every write path now sizes the field to the data, and a regression test holds exactly these two names.</p>
+
+<div class="note">
+  <p><strong>Is ten bytes required by anything downstream?</strong> No. Amethyst never writes HDF5, and reads it only through <code>rhdf5::h5read</code>, which takes the string width from the file's own compound type. The <code>S10</code> was premethyst's, on its <code>.cov</code> parsing side.</p>
+  <p>Worth knowing anyway: <code>indexChr</code> in Amethyst drops contigs whose names contain an underscore unless you pass <code>chrList</code>, and says so when it does. The long names are usually the alt and random contigs, so they are often excluded there regardless of what facet wrote.</p>
+</div>
+
+<h2>Row order is part of the format</h2>
+
+<p>Amethyst indexes a cell by storing, per chromosome, the row number the chromosome starts at and how many rows it has &mdash; <code>start = min(index)</code>, <code>count = .N</code> in <code>indexChr</code> &mdash; and later reads that one contiguous block. So a chromosome's rows have to be together, and in position order.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 6 &middot; why contiguity matters</span>
+  <div class="order">
+    <div style="margin-bottom: 6px; color: var(--ink-3);">as facet writes it &mdash; chr10 is rows 1&ndash;2, so <code>start=1, count=2</code> reads exactly chr10</div>
+    <div>
+      <span class="slot take">chr10</span><span class="slot take">chr10</span><span class="slot">chr2</span><span class="slot">chr2</span>
+    </div>
+    <div style="margin: 16px 0 6px; color: var(--ink-3);">interleaved &mdash; <code>start=1, count=2</code> now reads a chr10 row and a chr2 row</div>
+    <div>
+      <span class="slot take">chr10</span><span class="slot wrong">chr2</span><span class="slot">chr10</span><span class="slot">chr2</span>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>The sort is bytewise, not natural.</b> <code>chr10</code> sorts before <code>chr2</code>, which looks wrong and is correct: what matters is that all rows of a contig are adjacent, and that both facet and Amethyst agree on the comparison. facet orders by <code>chr</code> then <code>pos</code> in DuckDB, which compares strings bytewise, the same way HDF5 stores them.</p>
+
+<h2>What facet records about itself</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 7 &middot; the /metadata group of the generated file</span>
+  <div data-fig="metadata"></div>
+</div>
+
+<table>
+  <thead><tr><th>key</th><th>why it is there</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">version</td><td>The format the file claims to be. <code>facet convert</code> writes it when bringing a v1 file forward.</td></tr>
+    <tr><td class="mono">coordinate_base</td><td>Whether positions are 0- or 1-based. Amethyst is 1-based, so facet writes <code>1</code> &mdash; having shifted from whatever base the alnbase manifest declared, rather than from a hardcoded <code>+1</code>. <a href="coordinates.html">Why this is the dangerous one &rarr;</a></td></tr>
+    <tr><td class="mono">written_by</td><td>The facet version that wrote the file, so a result can be attributed to a build.</td></tr>
+    <tr><td class="mono">recipe</td><td>The recipe file the run used, by name.</td></tr>
+    <tr><td class="mono">alnbase_run_ids</td><td>The alnbase runs the rows came from, from their manifests.</td></tr>
+    <tr><td class="mono">reference_check</td><td>Present only when <code>--reference</code> was given: what the coordinate check found. Absent means the coordinates were never verified, not that they passed.</td></tr>
+  </tbody>
+</table>
+
+<div class="note warn">
+  <p><strong>A missing key means "not stated", never "wrong".</strong> Files from premethyst, ScaleMethyl and facet before 1.3.0 carry none of these, and that is the majority of Amethyst files in existence. facet warns about absence and only ever fails on a key that is present and contradicts what it is being asked to do.</p>
+</div>
+
+<h2>cellInfo, beside the H5</h2>
+
+<p><code>facet alnbase2h5</code> also writes a premethyst-style cellInfo table per shard: ten tab-separated columns and <strong>no header</strong>, because Amethyst's <code>addCellInfo</code> names them by position.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 8 &middot; cellInfo for the generated file</span>
+  <div data-fig="cellinfo"></div>
+  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
+    Column names are shown here for reading only &mdash; the file itself has no header row.
+  </p>
+</div>
+<p class="cap"><b>Every barcode gets a row</b>, including those the recipe's <code>min_reads</code> excluded from the H5, so the threshold can be revisited without re-running and QC plots can see what was dropped. The same numbers are written again to <code>&lt;shard&gt;.qc.tsv</code> <em>with</em> a header and a shard column, because that file is free to grow columns while cellInfo is not.</p>
+
+<h2>v1 and v2</h2>
+
+<table>
+  <thead><tr><th></th><th>v1</th><th>v2</th></tr></thead>
+  <tbody>
+    <tr><td>observations at</td><td class="mono">/context/barcode</td><td class="mono">/context/barcode/1</td></tr>
+    <tr><td>observation columns</td><td class="mono">chr, pos, pct, c, t</td><td class="mono">chr, pos, c, t</td></tr>
+    <tr><td>windows</td><td>&mdash;</td><td class="mono">/context/barcode/&lt;name&gt; as chr, start, end, c, t, c_nz, t_nz</td></tr>
+    <tr><td>declares its version</td><td>no</td><td class="mono">/metadata/version</td></tr>
+  </tbody>
+</table>
+<p class="cap"><code>pct</code> is gone from v2 because it is <code>c / (c + t)</code> and stored redundantly at eight bytes a row. <a href="manage.html">facet convert</a> moves a v1 file forward.</p>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("format");</script>
+</body>
+</html>
