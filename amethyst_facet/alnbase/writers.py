@@ -104,9 +104,10 @@ def write_amethyst_h5(relation, options: dict, ctx) -> None:
     if tuple(product.by) != ("cell", "site"):
         by = ", ".join(product.by)
         hint = (
-            "Amethyst's window datasets also carry the count of non-zero positions "
-            "per window, which this product does not have; `facet agg` computes "
-            "them from a written base-resolution file."
+            "This writer writes base-resolution datasets, and `facet agg` computes "
+            "window datasets from one of those -- including the sliding windows a "
+            "recipe cannot express. Aggregating the windows here instead would mean "
+            "two implementations of Amethyst's window layout."
             if "window" in product.by
             else "An Amethyst base-resolution dataset is one cell's positions, so "
             'the product has to be by = ["cell", "site"].'
