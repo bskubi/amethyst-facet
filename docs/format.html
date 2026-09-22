@@ -56,7 +56,7 @@
   <span class="fig-num">Figure 2 &middot; a real file, as facet just wrote it</span>
   <div data-fig="h5-tree"></div>
 </div>
-<p class="cap">Generated, not drawn: <code>docs/figures/build.py</code> runs <code>facet alnbase2h5</code> on five hit rows across two cells, then <code>facet agg -u windows_500=500</code>, and reports the tree of the file that came out. Two cells, one context written, one window set, and a <code>/metadata</code> group.</p>
+<p class="cap">Generated, not drawn: <code>docs/figures/build.py</code> runs <code>alnbase-agg run</code> on five hit rows across two cells, then <code>facet agg -u windows_500=500</code>, and reports the tree of the file that came out. Two cells, one context written, one window set, and a <code>/metadata</code> group.</p>
 
 <h2>A row is a fixed-width record</h2>
 
@@ -146,7 +146,7 @@
 
 <h2>cellInfo, beside the H5</h2>
 
-<p><code>facet alnbase2h5</code> also writes a premethyst-style cellInfo table per shard: ten tab-separated columns and <strong>no header</strong>, because Amethyst's <code>addCellInfo</code> names them by position.</p>
+<p>facet's <code>premethyst-cellinfo</code> writer produces the companion table Amethyst's <code>addCellInfo</code> reads: ten tab-separated columns and <strong>no header</strong>, because it names them by position.</p>
 
 <div class="fig">
   <span class="fig-num">Figure 8 &middot; cellInfo for the generated file</span>

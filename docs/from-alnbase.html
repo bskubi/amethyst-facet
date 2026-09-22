@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From alnbase</title>
+<meta name="description" content="How alnbase hit rows become Amethyst H5: alnbase-agg compiles a recipe into one DuckDB query, facet registers the Amethyst writers, and nothing is implemented twice.">
+<link rel="stylesheet" href="assets/facet.css">
+<script src="figures/generated.js"></script>
+<style>
+  .ladder { font-family: var(--mono); font-size: 12.5px; min-width: 460px; }
+  .ladder .axis { display: flex; gap: 3px; margin-bottom: 4px; }
+  .ladder .tick { width: 46px; text-align: center; color: var(--ink-3); font-size: 11px; }
+  .ladder .rung { display: flex; gap: 3px; margin-bottom: 5px; align-items: stretch; }
+  .ladder .span { border-radius: 6px; padding: 6px 4px; text-align: center; border: 1px solid; }
+  .ladder .r1 { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  .ladder .r2 { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  .ladder .r3 { color: var(--alarm); border-color: color-mix(in srgb, var(--alarm) 50%, transparent); background: color-mix(in srgb, var(--alarm) 10%, transparent); }
+  .mates { font-family: var(--mono); font-size: 12px; min-width: 460px; }
+  .mates .lane { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+  .mates .label { width: 84px; color: var(--ink-3); text-align: right; }
+  .mates .bar { height: 16px; border-radius: 4px; background: var(--accent-soft); border: 1px solid var(--accent); }
+  .mates .pos { width: 2px; height: 34px; background: var(--alarm); }
+  .shards { display: flex; flex-wrap: wrap; gap: 10px; }
+  .shards .s { flex: 1 1 150px; border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 12px; font-family: var(--mono); font-size: 12px; background: var(--panel-2); }
+  .shards .s b { display: block; color: var(--accent); margin-bottom: 4px; }
+  .shards .s .out { color: var(--ink-2); line-height: 1.7; }
+</style>
+</head>
+<body>
+<div id="topbar"></div>
+<div class="shell">
+<aside class="sidebar" id="sidebar"></aside>
+<main>
+
+<p class="eyebrow">Pipeline</p>
+<h1>From alnbase</h1>
+<p class="lede">alnbase reports one row per aligned base that a query matched. Deciding what each read measured, discarding the reads that cannot be trusted and counting what is left is <code>alnbase-agg</code>'s job; facet's job is the Amethyst file at the end of it.</p>
+
+<pre><code>alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa</code></pre>
+
+<div class="note">
+  <p><strong>This was <code>facet alnbase2h5</code> until 2.0.0.</strong> The aggregation moved to <code>alnbase-agg</code>, which ships from the alnbase repository (<code>pip install -e alnbase/python</code>). facet registers <code>amethyst-h5</code> and <code>premethyst-cellinfo</code> with it through an entry point, so a recipe asks for an Amethyst file the way it asks for a TSV, and neither package holds a second copy of the other's work. The old command remains, and prints where to go.</p>
+</div>
+
+<h2>What happens inside</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 1 &middot; the five steps, as one query</span>
+  <div class="flow">
+    <div class="step"><div class="k">1</div><div class="t">Read hit rows</div><div class="d">Every shard the glob names, plus the manifest that says the run finished and which coordinate base it used.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">2</div><div class="t">Assign contexts</div><div class="d">Each row's query name decides whether it counts as <code>c</code> or <code>t</code>, in which of your declared contexts.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">3</div><div class="t">Score each read</div><div class="d">Sites, methylated calls and level per read or fragment.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">4</div><div class="t">Apply the filter</div><div class="d">The rung matching that site count decides whether the read survives.</div></div>
+    <div class="arrow">&rarr;</div>
+    <div class="step"><div class="k">5</div><div class="t">Count, then write</div><div class="d">Grouped by whatever the output asked for, shifted to 1-based, ordered &mdash; then handed to a writer, which here is facet.</div></div>
+  </div>
+</div>
+<p class="cap"><b>Unlike <a href="calls2h5.html">calls2h5</a>, there is an aggregation to do.</b> Its inputs are already per-position counts; these inputs are per-base observations, so which reads to believe is still an open question when the data arrives. Steps 1 to 5 are one DuckDB query, which <code>alnbase-agg explain</code> prints in full &mdash; so when the recipe grammar runs out, you take the SQL and edit it.</p>
+
+<h2>Follow five rows through</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 2 &middot; in: the hit rows of the generated example</span>
+  <div data-fig="hits"></div>
+  <p style="margin: 16px 0 6px; font-size: 13px; color: var(--ink-3);">out: <code>/CG/AAA/1</code></p>
+  <div data-fig="rows:/CG/AAA/1"></div>
+  <p style="margin: 16px 0 6px; font-size: 13px; color: var(--ink-3);">out: <code>/CG/BBB/1</code></p>
+  <div data-fig="rows:/CG/BBB/1"></div>
+</div>
+<p class="cap"><b>Three things happened between the tables.</b> The query name became a column: <code>CG</code> rows landed in <code>c</code>, <code>TG</code> rows in <code>t</code>. The positions moved by one &mdash; alnbase's <code>100</code> is Amethyst's <code>101</code> &mdash; using the base the manifest declared. And the <code>CHH</code> row is absent from this dataset because the output it came from counts only <code>CG</code>; the per-cell output beside it counts both, which is what cellInfo reports.</p>
+
+<h2>The recipe</h2>
+
+<p>Nothing about CG or CH is built in anywhere. A context is a name you choose plus the alnbase queries that fill its two counts, so NOMe's <code>GCH</code>, a single <code>CAC</code>, or a measure that has nothing to do with methylation are all written the same way.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 3 &middot; the recipe used for every figure on this page</span>
+  <div data-fig="recipe"></div>
+</div>
+
+<table>
+  <thead><tr><th>section</th><th>what it decides</th></tr></thead>
+  <tbody>
+    <tr><td class="mono">[input]</td><td><code>hits</code> is the glob; <code>reference</code> the FASTA to check against. Both are overridden by the command line.</td></tr>
+    <tr><td class="mono">[context.NAME]</td><td><code>c</code> and <code>t</code> name the alnbase queries meaning methylated and unmethylated. Either may be a SQL predicate over the hit row instead. <code>NAME</code> becomes the H5 group.</td></tr>
+    <tr><td class="mono">[cell]</td><td><code>barcode</code> is a format string over the parquet columns &mdash; <code>"{XB}"</code>, or <code>"{RG}.{CB}"</code> to combine two.</td></tr>
+    <tr><td class="mono">[unit]</td><td><code>by</code> is <code>"fragment"</code> (the default, both mates together) or <code>"read"</code>.</td></tr>
+    <tr><td class="mono">[read_filter.NAME]</td><td>The ladder below, for that context.</td></tr>
+    <tr><td class="mono">[output.NAME]</td><td>One aggregation: <code>by</code> is its group key, <code>contexts</code> what it counts, <code>where</code> a filter over the counts it just made.</td></tr>
+    <tr><td class="mono">[output.NAME.FMT]</td><td>A file written from that aggregation, keyed by format. Several may sit under one output, so one pass over the hit tables writes an H5 and a TSV of the same rows.</td></tr>
+  </tbody>
+</table>
+
+<div class="fig">
+  <span class="fig-num">Figure 4 &middot; the two outputs an Amethyst pipeline asks for</span>
+<pre><code>[output.sites]                 <span class="cm"># one Amethyst dataset per cell</span>
+by = ["cell", "site"]
+contexts = ["CG", "CH"]
+
+[output.sites.amethyst-h5]
+path = "sample.h5"
+
+[output.cells]                 <span class="cm"># one cellInfo row per cell</span>
+by = ["cell"]
+contexts = ["CG", "CH"]
+units = true                   <span class="cm"># reads per cell, and how the filter judged them</span>
+positions = true               <span class="cm"># distinct positions covered, which is not the call count</span>
+where = "passed &gt;= 1000"       <span class="cm"># the old --min-reads, as a predicate</span>
+
+[output.cells.premethyst-cellinfo]
+path = "sample.cellInfo.txt"
+
+[output.cells.csv]             <span class="cm"># the same rows, with a header, for a human</span>
+path = "sample.qc.tsv"</code></pre>
+</div>
+<p class="cap"><b>A read threshold is a predicate, not a writer option.</b> <code>units = true</code> gives the output <code>units</code>, <code>pairs</code>, <code>singles</code>, <code>passed</code>, <code>rejected</code> and <code>unclassified</code>, counted over the cell's reads, so a cutoff on them composes with everything else and appears in the generated SQL. Every cell still gets a cellInfo row, including one whose every read was rejected &mdash; that is a fact about the run, and dropping it would mean aggregating again to ask about it.</p>
+
+<p><code>alnbase-agg explain cg_ch.toml --prose-only</code> prints what a recipe will do and needs no hit table, which is the cheap way to find out whether it says what you meant before spending an hour finding out.</p>
+
+<h2>The read filter is a ladder, not a threshold</h2>
+
+<p>A read with 1 methylated CH call out of 2 is at 50% and means nothing. A read with 40 out of 80 is at the same level and is almost certainly a conversion failure. How suspicious a level is depends on how many sites you saw, so the rule is keyed by that count.</p>
+
+<div class="fig">
+  <span class="fig-num">Figure 5 &middot; the CH rungs of the recipe above</span>
+  <div class="ladder">
+    <div class="axis">
+      <span class="tick">1</span><span class="tick">2</span><span class="tick">3</span><span class="tick">4</span>
+      <span class="tick">5</span><span class="tick">6</span><span class="tick">7</span><span class="tick">8+</span>
+    </div>
+    <div class="rung">
+      <span class="span r1" style="width: 95px;">1&ndash;2<br>pass = true</span>
+      <span class="span r2" style="width: 144px;">3&ndash;5<br>pass = m &lt;= 1</span>
+      <span class="span r3" style="flex: 1;">6+<br>pass = level &lt; 0.4</span>
+    </div>
+    <div style="color: var(--ink-3); font-size: 11.5px; margin-top: 8px;">
+      no gap &middot; no overlap &middot; checked when the recipe is read, not partway through the run
+    </div>
+  </div>
+</div>
+<p class="cap"><b>The first rung whose range contains the read's site count decides it.</b> <code>pass = true</code> keeps everything on that rung; otherwise <code>pass</code> is an expression over <code>m</code> (methylated), <code>u</code> (unmethylated), <code>sites</code> (<code>m + u</code>) and <code>level</code> (<code>m / sites</code>), and it may refer to another context as <code>CG.level</code>. If the rungs leave a hole, the recipe is rejected before any file is opened &mdash; a read that matched no rung would otherwise be silently dropped or silently kept, and either is a number you cannot reconstruct afterwards.</p>
+
+<h2>Two mates, one position</h2>
+
+<div class="fig">
+  <span class="fig-num">Figure 6 &middot; one fragment against two reads</span>
+  <div class="mates">
+    <div class="lane"><span class="label">mate 1</span><span class="bar" style="width: 220px;"></span></div>
+    <div class="lane"><span class="label">mate 2</span><span class="bar" style="width: 220px; margin-left: 140px;"></span></div>
+    <div class="lane"><span class="label" style="color: var(--alarm);">overlap</span><span class="bar" style="width: 80px; margin-left: 140px; background: color-mix(in srgb, var(--alarm) 14%, transparent); border-color: var(--alarm);"></span></div>
+    <div style="margin-top: 12px; display: flex; gap: 22px; flex-wrap: wrap;">
+      <div><span class="chip ok">by = "fragment"</span><div style="margin-top: 6px; color: var(--ink-2);">mates grouped by query name &middot; the overlap contributes <b>one</b> call per position</div></div>
+      <div><span class="chip warn">by = "read"</span><div style="margin-top: 6px; color: var(--ink-2);">each record separately &middot; the overlap is counted <b>twice</b></div></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b><code>[unit] by = "fragment"</code> is the default</b>, because the two mates of a pair are one molecule and the overlapping region is one observation of it, not two. It is also what the read filter applies to: a fragment is scored as a whole rather than as two half-length reads that each fall on a different rung.</p>
+
+<h2>One query, however many outputs</h2>
+
+<p><code>read_parquet</code> takes a glob and is correct whatever <code>--partition-by</code> the alnbase run used, so one query reads every shard and nothing has to reason about whether a cell's rows happen to be in one file. A cell spread across shards was a condition the old command had to measure and refuse; now it is not a condition at all.</p>
+
+<p>What that costs is memory for the group-by, which DuckDB spills to disk. What it buys, besides the deletion, is that <code>-t/--threads</code> and <code>-m/--memory-limit</code> are <strong>totals for the process</strong>: one DuckDB, one thread pool, one budget. A caller running several samples at once divides by how many &mdash; several processes each sizing a pool from the machine's core count is how a cluster node ends up oversubscribed by an order of magnitude.</p>
+
+<div class="note">
+  <p><strong>An output with no rows still gets a file.</strong> A missing output is indistinguishable from a crash; an empty one is a result, and it still carries its <code>/metadata</code>.</p>
+</div>
+
+<h2>Every option</h2>
+
+<p><code>alnbase-agg run --help</code>, and the aggregation reference in the alnbase repository. The options that were on <code>facet alnbase2h5</code> and are not on it: <code>--processes</code> and <code>--memory-budget</code> (one query, so <code>-t</code> and <code>-m</code>), <code>--allow-split-cells</code> (no longer a thing that can go wrong), <code>--unit</code> and <code>--compression</code> (in the recipe, since they describe the result rather than the run), and <code>-o/--out-dir</code> (each writer names its own path).</p>
+
+<div class="note warn">
+  <p><strong>Before a long run, give it <code>--reference</code>.</strong> A one-base shift produces files that are complete, plausible and wrong, and nothing downstream can detect it. <a href="coordinates.html">How the check works &rarr;</a></p>
+</div>
+
+</main>
+<footer id="footer"></footer>
+</div>
+<script src="assets/facet.js"></script>
+<script>FacetDocs.chrome("from-alnbase");</script>
+</body>
+</html>

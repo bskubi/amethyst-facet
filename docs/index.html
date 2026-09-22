@@ -27,7 +27,7 @@
     <div class="arrow">&rarr;</div>
     <div class="step"><div class="k">upstream</div><div class="t">alnbase</div><div class="d">One parquet row per aligned base a query matched, plus a manifest.</div></div>
     <div class="arrow">&rarr;</div>
-    <div class="step" style="border-color: var(--accent);"><div class="k">facet</div><div class="t">alnbase2h5</div><div class="d">Contexts, read filter, mate collapse, per-cell counts &rarr; H5 + cellInfo.</div></div>
+    <div class="step"><div class="k">upstream</div><div class="t">alnbase-agg</div><div class="d">Contexts, read filter, mate collapse, per-cell counts &mdash; written through facet's Amethyst writers.</div></div>
     <div class="arrow">&rarr;</div>
     <div class="step" style="border-color: var(--accent);"><div class="k">facet</div><div class="t">agg</div><div class="d">Window sums over the base-resolution datasets.</div></div>
     <div class="arrow">&rarr;</div>
@@ -39,7 +39,7 @@
     <div class="step" style="flex: 0 1 220px;"><div class="k">facet</div><div class="t">convert, delete</div><div class="d">Bring v1 files to v2; remove contexts, cells or window sets.</div></div>
   </div>
 </div>
-<p class="cap"><b>Two ways in, one way on.</b> Both ingest commands produce the same thing: base-resolution datasets at <code>/context/barcode/1</code>. Everything after that &mdash; windows, deletion, conversion &mdash; works on that shape regardless of which command wrote it.</p>
+<p class="cap"><b>Two ways in, one way on.</b> Both routes produce the same thing: base-resolution datasets at <code>/context/barcode/1</code>. Everything after that &mdash; windows, deletion, conversion &mdash; works on that shape regardless of which command wrote it.</p>
 
 <h2>The commands</h2>
 <div data-fig="commands"></div>
@@ -52,16 +52,16 @@
 <h2>A tour in four commands</h2>
 
 <h3>1. Ingest</h3>
-<pre><code>facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa -p 8</code></pre>
-<p class="cap">One H5, one cellInfo and one QC table per input shard. <code>-r</code> checks the coordinates against the reference <b>before</b> the aggregation runs. <a href="alnbase2h5.html">How it works &rarr;</a></p>
+<pre><code>alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa</code></pre>
+<p class="cap">Aggregation lives in <code>alnbase-agg</code>; facet registers the writers that turn a product into <code>amethyst-h5</code> or <code>premethyst-cellinfo</code>, so the recipe names the format and the files land where it says. <code>-r</code> checks the coordinates against the reference <b>before</b> anything is written. <a href="from-alnbase.html">How it works &rarr;</a></p>
 
 <h3>2. Windows</h3>
 <pre><code>facet agg -u 500 -u step_1000=1000:250 -p 8 -g 'h5/*.h5'</code></pre>
 <p class="cap">Adds window sums alongside the base-resolution data in the same files. Half-open windows, named so you can keep several schemes side by side. <a href="agg.html">How it works &rarr;</a></p>
 
 <h3>3. Check what you have</h3>
-<pre><code>facet alnbase2h5 --recipe cg_ch.toml --explain      <span class="cm"># describe the recipe, run nothing</span>
-h5ls -r h5/calls_0_0.h5                             <span class="cm"># the tree, as facet wrote it</span></code></pre>
+<pre><code>alnbase-agg explain cg_ch.toml --prose-only         <span class="cm"># describe the recipe, run nothing</span>
+h5ls -r sample.h5                                   <span class="cm"># the tree, as facet wrote it</span></code></pre>
 <p class="cap">The file records what made it and under which conventions. <a href="format.html">What is in a file &rarr;</a></p>
 
 <h3>4. Tidy up</h3>
@@ -71,7 +71,7 @@ h5ls -r h5/calls_0_0.h5                             <span class="cm"># the tree,
 <h2>What facet deliberately does not do</h2>
 <ul>
   <li><b>Call methylation.</b> Deciding which reference base a read column matched is alnbase's job, or your aligner's. facet counts what it is given.</li>
-  <li><b>Filter reads by alignment quality.</b> Flags, MAPQ and duplicates belong upstream, in samtools or the aligner. The one filter facet applies is the methylation-level rung ladder, because that depends on the counts it just computed.</li>
+  <li><b>Aggregate alnbase hit rows.</b> Contexts, read filters, mate collapse and per-cell counting are <code>alnbase-agg</code>'s, which compiles a recipe into one DuckDB query. facet writes the Amethyst formats that query produces, and holds no second copy of the recipe grammar.</li>
   <li><b>Analyse.</b> Clustering, DMRs and plotting are Amethyst's, in R. facet stops at the file Amethyst opens.</li>
 </ul>
 

@@ -57,12 +57,33 @@ rules = [
   { sites = "6+",  pass = "level < 0.4" },
 ]
 
-[output]
-h5_contexts = ["CG"]
-min_reads = 0
-cellinfo_cg = "CG"
-cellinfo_ch = "CH"
+[output.sites]
+by = ["cell", "site"]
+contexts = ["CG"]
+
+[output.sites.amethyst-h5]
+path = "PLACEHOLDER_H5"
+
+[output.cells]
+by = ["cell"]
+contexts = ["CG", "CH"]
+units = true
+positions = true
+
+[output.cells.premethyst-cellinfo]
+path = "PLACEHOLDER_CELLINFO"
 """
+
+# The query file the fixture's manifest carries. A recipe naming a query the run
+# never declared is refused, so these are the six the contexts above name.
+QUERY_FILE = "\n".join(
+    f'[query.{name}]\npat = "{pat}"'
+    for name, pat in [
+        ("CG", "cg"), ("TG", "cg"),
+        ("CHG", "chg"), ("THG", "chg"),
+        ("CHH", "chh"), ("THH", "chh"),
+    ]
+)
 
 # (qname, record_id, barcode, contig, 0-based position, query name, reference base)
 # Two cells, one methylated and one unmethylated CG call each, one CH call, and
@@ -91,53 +112,67 @@ def write_fixture(work: Path) -> Path:
             "strand": pa.array(["+"] * len(HITS)),
         }
     )
+    doc = {
+        "alnbase_version": "0.1.25",
+        "format_version": "9",
+        "coordinate_base": 0,
+        "run_id": "docs",
+        "command": "query",
+        "output": {
+            "files": ["calls_0_0.parquet"],
+            "partition_by": ["XB"],
+            "fields": ["ref_name", "qname", "record_id", "XB", "name",
+                       "refr_pos", "refr_base", "strand"],
+            "only_hits": True,
+        },
+        "query_files": [{"path": "queries.toml", "text": QUERY_FILE}],
+        "contigs": [
+            {"name": "chr1", "length": 1000},
+            {"name": "chr1_KI270706v1_random", "length": 500},
+        ],
+        "reference": None,
+        "result": {"rows": [len(HITS)]},
+    }
+    # In the footer as well as beside the file: the footer is what alnbase_agg
+    # reads, because it is there even when a run did not finish.
+    table = table.replace_schema_metadata({"alnbase_manifest": json.dumps(doc)})
     pq.write_table(table, work / "calls_0_0.parquet")
-    (work / "calls.manifest.json").write_text(
-        json.dumps(
-            {
-                "format_version": "9",
-                "coordinate_base": 0,
-                "run_id": "docs",
-                "output": {
-                    "files": ["calls_0_0.parquet"],
-                    "partition_by": ["XB"],
-                    "fields": ["ref_name", "qname", "XB", "refr_base", "strand"],
-                    "only_hits": True,
-                },
-                "contigs": [
-                    {"name": "chr1", "length": 1000},
-                    {"name": "chr1_KI270706v1_random", "length": 500},
-                ],
-                "reference": None,
-                "result": {"rows": [len(HITS)]},
-            }
-        )
+    (work / "calls.manifest.json").write_text(json.dumps(doc))
+    (work / "recipe.toml").write_text(
+        RECIPE
+        .replace("PLACEHOLDER_H5", str(work / "out" / "sample.h5"))
+        .replace("PLACEHOLDER_CELLINFO", str(work / "out" / "sample.cellInfo.txt"))
     )
-    (work / "recipe.toml").write_text(RECIPE)
     return work / "recipe.toml"
 
 
 def run_facet(work: Path) -> Path:
-    """Run the real command, so the figures describe output facet just produced."""
+    """Run the real commands, so the figures describe output just produced.
+
+    `alnbase-agg run` writes the Amethyst file through facet's registered writer,
+    which is the arrangement the pages describe -- a figure drawn from anything
+    else would be a drawing of a pipeline nobody runs.
+    """
     out = work / "out"
     out.mkdir()
-    result = subprocess.run(
+    aggregate = subprocess.run(
         [
-            sys.executable, "-m", "amethyst_facet", "alnbase2h5",
-            "--recipe", str(work / "recipe.toml"),
+            sys.executable, "-m", "alnbase_agg.cli", "run", str(work / "recipe.toml"),
             "--hits", str(work / "calls_*_*.parquet"),
-            "-o", str(out),
         ],
         cwd=REPO, capture_output=True, text=True,
     )
-    if result.returncode != 0:
+    if aggregate.returncode != 0:
         raise SystemExit(
-            f"facet alnbase2h5 failed while building the figures:\n{result.stdout}\n{result.stderr}"
+            "alnbase-agg run failed while building the figures. It ships from the "
+            "alnbase repository -- `pip install -e alnbase/python` -- and facet's "
+            "writers are what it calls to produce these files.\n"
+            f"{aggregate.stdout}\n{aggregate.stderr}"
         )
     subprocess.run(
         [
             sys.executable, "-m", "amethyst_facet", "agg",
-            "-u", "windows_500=500", str(out / "calls_0_0.h5"),
+            "-u", "windows_500=500", str(out / "sample.h5"),
         ],
         cwd=REPO, check=True, capture_output=True, text=True,
     )
@@ -222,14 +257,15 @@ def main() -> None:
         work = Path(tmp)
         write_fixture(work)
         out = run_facet(work)
-        h5 = describe_h5(out / "calls_0_0.h5")
-        cellinfo = (out / "calls_0_0.cellInfo.txt").read_text().splitlines()
-        qc = (out / "calls_0_0.qc.tsv").read_text().splitlines()
+        h5 = describe_h5(out / "sample.h5")
+        cellinfo = (out / "sample.cellInfo.txt").read_text().splitlines()
 
     data = {
         "facet_version": get_version(),
         "amethyst_version": fct.h5.version,
-        "recipe": RECIPE.strip(),
+        "recipe": RECIPE.strip()
+        .replace('path = "PLACEHOLDER_H5"', 'path = "sample.h5"')
+        .replace('path = "PLACEHOLDER_CELLINFO"', 'path = "sample.cellInfo.txt"'),
         "hits": [
             dict(zip(("qname", "record_id", "barcode", "chr", "pos", "query", "refr_base"), h))
             for h in HITS
@@ -237,7 +273,6 @@ def main() -> None:
         "h5": h5,
         "cellinfo_columns": list(CELLINFO_COLUMNS),
         "cellinfo_rows": [line.split("\t") for line in cellinfo],
-        "qc_rows": [line.split("\t") for line in qc],
         "commands": describe_commands(),
     }
 

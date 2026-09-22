@@ -1,23 +1,16 @@
-"""The output side: an Amethyst v2 H5 per shard, and a premethyst cellInfo.
+"""What an Amethyst file says about itself, and premethyst's cellInfo.
 
-Both files are written from the same materialised tables (`site_t`, `cell_ctx`,
-`cell_unit`) that `ShardAggregator.run` leaves in the connection, so the H5 and
-the cellInfo row for a cell cannot disagree about that cell.
+The writers in `writers.py` turn an alnbase_agg product into files; this module
+holds the two pieces of that which are about the formats rather than about the
+rows: the `/metadata` an Amethyst file carries, and the ten positional columns of
+a premethyst cellInfo.
 
-Two things about the H5 are worth saying out loud, because both are silent when
-wrong:
-
-*Row order.* Amethyst records only the first row index and the row count for each
-chromosome and then reads that one contiguous block, so every dataset is ordered
-by chromosome and then position. DuckDB compares strings bytewise, which is the
-same order numpy gives the fixed-width byte strings the file holds.
-
-*Coordinates.* alnbase hit tables are 0-based and say so in their manifest;
-Amethyst is 1-based. The shift is applied once, in the aggregation, from the
-`coordinate_base` the manifest declares rather than from a hardcoded `+1`, and
-the result is then recorded in the file as `/metadata/coordinate_base` so that a
-later reader need not take it on trust. Files written by other tools will not
-have that dataset, so its absence is not an error anywhere.
+*Coordinates.* alnbase hit tables declare their own base in their manifest and
+Amethyst is 1-based. The shift is applied once, in the SQL alnbase_agg generates,
+from the declared base rather than from a hardcoded `+1`; what reaches a writer is
+already 1-based, and the file records that in `/metadata/coordinate_base` so a
+later reader need not take it on trust. Files written by other tools have no such
+dataset, so its absence is never an error -- `check_coordinate_base` warns.
 """
 
 from __future__ import annotations
@@ -27,11 +20,9 @@ from pathlib import Path
 from typing import Iterable
 
 import h5py
-import numpy as np
 from loguru import logger
 
 import amethyst_facet as fct
-from amethyst_facet.h5.dataset import observations_v2_dtype, sized_dtype
 
 # The coordinate convention of what we write, not of what we read.
 AMETHYST_COORDINATE_BASE = 1
@@ -129,112 +120,6 @@ def check_coordinate_base(path: str | Path, expected: int = AMETHYST_COORDINATE_
         )
 
 
-def write_h5(
-    con,
-    path: str | Path,
-    cells: Iterable[str],
-    contexts: Iterable[str],
-    provenance: Provenance,
-    compression: str | None = "gzip",
-    compression_opts: object = 6,
-) -> int:
-    """Write /context/barcode/1 for each cell, from the connection's `site_t`.
-
-    Returns the number of datasets written. A shard whose cells all fell below
-    the read threshold still gets a file, holding only /metadata: an empty
-    output is a result, and a missing file is indistinguishable from a crash.
-    """
-    path = Path(path)
-    cells = list(cells)
-    contexts = list(contexts)
-    written = 0
-
-    with h5py.File(path, "w") as file:
-        write_metadata(file, provenance)
-
-        for context in contexts:
-            for cell in cells:
-                rows = con.execute(
-                    """
-                    SELECT chr, pos, c, t FROM site_t
-                    WHERE ctx = ? AND cell = ?
-                    ORDER BY chr, pos
-                    """,
-                    [context, cell],
-                ).fetchall()
-                if not rows:
-                    # A cell with no observation in this context gets no dataset,
-                    # matching how premethyst-derived files omit empty contexts.
-                    continue
-
-                chroms = [row[0] for row in rows]
-                data = np.array(
-                    [(chrom.encode(), pos, c, t) for chrom, pos, c, t in rows],
-                    dtype=sized_dtype(observations_v2_dtype, chroms),
-                )
-                file.create_dataset(
-                    f"/{context}/{cell}/1",
-                    data=data,
-                    compression=compression,
-                    compression_opts=compression_opts,
-                )
-                written += 1
-
-    logger.info(
-        "Wrote {} dataset(s) for {} cell(s) across {} context(s) to {}, with "
-        "{}-based positions recorded in /metadata/coordinate_base.",
-        written, len(cells), len(contexts), path, provenance.coordinate_base
-    )
-    return written
-
-
-def cellinfo_rows(con, cellinfo_cg: str | None, cellinfo_ch: str | None) -> list[tuple]:
-    """premethyst's ten cellInfo columns, one row per barcode.
-
-    Every barcode gets a row, including those left out of the H5 by min_reads, so
-    that the threshold can be revisited without re-running and so QC plots see
-    the barcodes that were dropped.
-
-    Two columns differ in meaning from premethyst's, unavoidably:
-
-    `cov` and the per-context `*_cov` columns count what premethyst counts --
-    calls for `cov`, distinct positions for `cg_cov` and `ch_cov`.
-
-    `xpct_m` (column 10) holds the number of fragments this run's read filter
-    rejected. In premethyst the same column ends up counting fragments with no CH
-    call at all, which it also discards; here those fragments are kept on
-    purpose, so the count that is actually informative is the filter's.
-    """
-    def context_expr(name: str | None, column: str) -> str:
-        if name is None:
-            return "0"
-        return f"coalesce(max(CASE WHEN ctx = '{name}' THEN {column} END), 0)"
-
-    return con.execute(
-        f"""
-        WITH ctx AS (
-            SELECT cell,
-                   {context_expr(cellinfo_cg, 'obs')}   AS cg_obs,
-                   {context_expr(cellinfo_cg, 'met')}   AS cg_met,
-                   {context_expr(cellinfo_cg, 'sites')} AS cg_sites,
-                   {context_expr(cellinfo_ch, 'obs')}   AS ch_obs,
-                   {context_expr(cellinfo_ch, 'met')}   AS ch_met,
-                   {context_expr(cellinfo_ch, 'sites')} AS ch_sites
-            FROM cell_ctx GROUP BY cell
-        )
-        SELECT u.cell,
-               coalesce(c.cg_obs, 0) + coalesce(c.ch_obs, 0),
-               coalesce(c.cg_sites, 0),
-               coalesce(c.cg_met * 100.0 / nullif(c.cg_obs, 0), 0.0),
-               coalesce(c.ch_sites, 0),
-               coalesce(c.ch_met * 100.0 / nullif(c.ch_obs, 0), 0.0),
-               u.n_frag, u.n_pair, u.n_single, u.n_reject
-        FROM cell_unit u LEFT JOIN ctx c USING (cell)
-        ORDER BY u.cell
-        """
-    ).fetchall()
-
-
 def write_cellinfo(path: str | Path, rows: Iterable[tuple], append: bool = False) -> int:
     """Write premethyst's ten tab-separated columns, with no header.
 
@@ -249,22 +134,4 @@ def write_cellinfo(path: str | Path, rows: Iterable[tuple], append: bool = False
                 f"{cell}\t{cov}\t{cg_cov}\t{mcg_pct:.2f}\t{ch_cov}\t{mch_pct:.2f}\t"
                 f"{n_frag}\t{n_pair}\t{n_single}\t{xpct_m}\n"
             )
-    return len(rows)
-
-
-def write_qc(path: str | Path, rows: Iterable[tuple], shard: str, append: bool = False) -> int:
-    """A headed companion to cellInfo, for people rather than for Amethyst.
-
-    cellInfo has to stay at premethyst's ten positional columns, which leaves no
-    room to say which shard a barcode came from or how the read filter treated
-    it. This file has a header, so columns can be added to it freely.
-    """
-    rows = list(rows)
-    exists = Path(path).exists()
-    with open(path, "a" if append else "w") as out:
-        if not (append and exists):
-            out.write("\t".join(CELLINFO_COLUMNS) + "\tshard\n")
-        for row in rows:
-            fields = [f"{f:.2f}" if isinstance(f, float) else str(f) for f in row]
-            out.write("\t".join(fields) + f"\t{shard}\n")
     return len(rows)

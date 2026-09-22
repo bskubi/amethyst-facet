@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "amethyst-facet"
-version = "1.6.0"
+version = "2.0.0"
 description = "Compute window aggregations and alter contents of Amethyst HDF5 files"
 authors = ["Ben Skubi <skubi@ohsu.edu>"]
 readme = "README.md"
@@ -18,20 +18,16 @@ parse = "*"
 h5py = "*"
 duckdb = "*"
 pandas = "*"
-pyarrow = "*"
 loguru = "^0.7.3"
-# Reading single bases out of a reference FASTA, for the coordinate check in
-# `facet alnbase2h5 --reference`. A required dependency rather than an extra,
-# because a check nobody can run does not prevent an off-by-one.
-pyfaidx = ">=0.7"
 rich = "^14.2.0"
 pydantic = "^2.12.4"
-# The aggregation half of `facet alnbase2h5`: it compiles a recipe into one
-# DuckDB query, and facet registers the Amethyst writers it calls. Optional
-# because facet's other commands work on written H5 files and need none of it,
-# and because alnbase-agg ships from the alnbase repository rather than PyPI for
-# now: `pip install -e alnbase/python`.
-alnbase-agg = { version = ">=0.1", optional = true }
+# What aggregates alnbase hit tables: it compiles a recipe into one DuckDB query
+# and calls the writers facet registers below. Optional because facet's own
+# commands work on written H5 files and need none of it, and because alnbase-agg
+# ships from the alnbase repository rather than PyPI for now:
+# `pip install -e alnbase/python`. It brings pyfaidx, for the coordinate check
+# that used to live here.
+alnbase-agg = { version = ">=0.2", optional = true }
 
 [tool.poetry.extras]
 alnbase = ["alnbase-agg"]
@@ -41,6 +37,9 @@ alnbase = ["alnbase-agg"]
 [tool.poetry.group.dev.dependencies]
 pytest = "*"
 hypothesis = "*"
+# Only docs/figures/build.py needs it, to write the hit-table fixture the figures
+# are drawn from; facet itself reads parquet through polars and DuckDB.
+pyarrow = "*"
 
 [tool.poetry.scripts]
 facet = "amethyst_facet.__main__:main"

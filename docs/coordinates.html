@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Coordinates and the reference check</title>
-<meta name="description" content="Why a one-base shift is the only error in this pipeline nothing downstream can catch, and how facet checks for it against the reference before writing anything.">
+<meta name="description" content="Why a one-base shift is the only error in this pipeline nothing downstream can catch, how alnbase-agg checks for it against the reference before writing anything, and what an Amethyst file records about its own coordinates.">
 <link rel="stylesheet" href="assets/facet.css">
 <script src="figures/generated.js"></script>
 <style>
@@ -28,6 +28,10 @@
 <p class="eyebrow">Getting it right</p>
 <h1>Coordinates</h1>
 <p class="lede">Every other way this pipeline can fail announces itself. A shift of one base does not: the files write, the counts are plausible, the plots have the right shape, and every cytosine is reported one base from where it is.</p>
+
+<div class="note">
+  <p><strong>The check runs in <code>alnbase-agg</code>, not here.</strong> It compares hit rows against a FASTA and touches neither the recipe nor HDF5, so it belongs beside the aggregation &mdash; and every output format gets it, since a shifted coordinate is wrong in a bedGraph exactly as it is in an Amethyst file. facet's part is the two things this page ends on: recording the result in the file it writes, and warning about a file whose coordinates are unstated.</p>
+</div>
 
 <h2>Two conventions meet here</h2>
 
@@ -65,7 +69,7 @@
 
 <h2>The check</h2>
 
-<pre><code>facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa</code></pre>
+<pre><code>alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa</code></pre>
 
 <p>Two questions are asked, and they are asked differently because they fail differently.</p>
 
@@ -80,7 +84,7 @@
     <div class="step" style="flex: 1 1 260px;">
       <div class="k">on a sample</div>
       <div class="t">Do the positions land right?</div>
-      <div class="d">Hit rows carry <code>refr_base</code>: the base alnbase read there. Look up the position facet would write, and compare.</div>
+      <div class="d">Hit rows carry <code>refr_base</code>: the base alnbase read there. Look up the position the run reports, and compare.</div>
     </div>
   </div>
 </div>
@@ -128,18 +132,18 @@
 
 <h3>Why <code>refr_base</code> and not "is this a CG?"</h3>
 
-<p>Because asking whether a position is part of a CG passes at the C <em>and</em> at the G, which are exactly the two answers a one-base shift produces. Comparing the recorded base against the FASTA at the position facet would write makes no assumption about what a context means &mdash; it works identically for CG, for NOMe's GCH, and for a context facet has never heard of.</p>
+<p>Because asking whether a position is part of a CG passes at the C <em>and</em> at the G, which are exactly the two answers a one-base shift produces. Comparing the recorded base against the FASTA at the position the run reports makes no assumption about what a context means &mdash; it works identically for CG, for NOMe's GCH, and for a context nobody has named before.</p>
 
 <div class="note alarm">
   <p><strong>One detail decides whether the check works at all.</strong> alnbase walks a read 5&prime;&rarr;3&prime; along its conversion strand, so on a minus-strand read the walk runs backwards along the reference with both sides reverse complemented, and <code>refr_base</code> there is the <em>complement</em> of what the FASTA holds.</p>
-  <p>facet complements those rows back, identifying them from the hit table's <code>strand</code> column &mdash; the walk's own direction, not the FLAG's <code>is_reverse</code>, which differs from it for exactly one mate of every pair. Write your hits with <code>-F strand</code> to get that column. Without it the check accepts either orientation, which is much weaker: a CG's C and the G opposite it are complements, so a one-base shift inside a CG then looks correct. The run warns when it has to fall back that way.</p>
+  <p>The check complements those rows back, identifying them from the hit table's <code>strand</code> column &mdash; the walk's own direction, not the FLAG's <code>is_reverse</code>, which differs from it for exactly one mate of every pair. Write your hits with <code>-F strand</code> to get that column. Without it the check accepts either orientation, which is much weaker: a CG's C and the G opposite it are complements, so a one-base shift inside a CG then looks correct. The run warns when it has to fall back that way.</p>
 </div>
 
 <h2>What the run does with the answer</h2>
 
 <p>It refuses to write. An hour of aggregation that produces shifted files is worse than an error message. <code>--allow-reference-mismatch</code> proceeds anyway, for a run whose reference is a near relation of the one the reads were aligned to.</p>
 
-<p>Either way the outcome is recorded in every file as <code>/metadata/reference_check</code>, so the evidence travels with the data instead of staying in a terminal that has since been closed. A file written without <code>--reference</code> has no such key, and the run says so as it starts.</p>
+<p>Either way the one-line outcome is handed to every writer that has somewhere to put it. facet's <code>amethyst-h5</code> records it as <code>/metadata/reference_check</code>, so the evidence travels with the data instead of staying in a terminal that has since been closed. A file written without <code>--reference</code> has no such key &mdash; a file that was never checked must not carry a marker saying it was &mdash; and the run says so on stderr as it starts.</p>
 
 <table>
   <thead><tr><th>option</th><th></th></tr></thead>
@@ -157,7 +161,7 @@
 FacetDocs.chrome("coordinates");
 
 // The first 40 bases of the chr1 the reference-check tests use, verbatim from
-// tests/alnbase/test_verify.py. The sites are found here rather than listed, so
+// alnbase's python/tests/test_verify.py. The sites are found here rather than listed, so
 // the figure cannot disagree with the sequence above it.
 var SEQ = "ACGTTGCAGGCCATTACGATCGATCGGATCCAAGGTTCCA";
 var SITES = [];

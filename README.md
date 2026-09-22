@@ -37,50 +37,54 @@ facet calls2h5 --parse '{dir}/{barcode}.{context}.cov' cells.h5 ./calls/*.cov
 
 Note that placeholders in `--parse` match across `/`, so anchor the format on the directory (as above) rather than relying on a leading `{ignore}` to stop at the last path separator.
 
-### Ingest alnbase hit tables
+### Write Amethyst files from alnbase hit tables
 
-`facet alnbase2h5` aggregates [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — into Amethyst v2 H5 files and a premethyst-style cellInfo table. Unlike `calls2h5`, whose inputs are already per-position counts, this does the aggregation itself: it decides what each read's methylation context is, applies a read filter, collapses overlapping mates, and counts per position and per cell.
+Aggregating [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — is `alnbase-agg`'s job, not facet's. It compiles a declarative recipe into one DuckDB query: contexts, the read filter, mate collapse, the group key and the counts. facet owns the Amethyst H5 format, so it registers the writers that turn a product of that query into a file, and neither package carries a second copy of the other's work.
 
 ```
-facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -p 8 --memory-budget 32GB
+pip install -e alnbase/python        # alnbase-agg, from the alnbase repository
+alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa
 ```
 
-What goes in the recipe rather than on the command line is everything that defines the measurement: the contexts, the cell barcode, the read filter, and which contexts reach the H5. `examples/alnbase_cg_ch.toml` is a commented starting point, and `--explain` describes what a recipe will do without running it.
+The recipe names the format and the path, the same way it would ask for a TSV:
 
-+ **Contexts are declared, not built in.** A context is a name plus the alnbase queries (or a SQL predicate) that mean methylated and unmethylated at a position, so `CG`, `CH`, NOMe's `GCH` and a single `CAC` are all written the same way. The name becomes the H5 group, and `c`/`t` are the Amethyst field names.
-+ **The read filter is a ladder over the observed site count.** How suspicious a given methylation level is depends on how many sites the read covered, so rules are keyed by that count — pass everything with 1-2 CH sites, allow one methylated call out of 3-5, require under 40% above that — and the first matching rung decides. The rungs must tile the whole range with no gap or overlap, which is checked when the recipe is read rather than partway through a run.
-+ **One output set per input shard.** Each shard becomes `<shard>.h5`, `<shard>.cellInfo.txt` and `<shard>.qc.tsv`. alnbase can partition its output so that every row for a cell lands in one file (`--partition-by CB:Z`), which makes a shard's cells complete in themselves, so nothing has to be merged afterwards and peak memory is set by the largest shard rather than by the whole experiment. That invariant is measured against the data before any work starts; `--allow-split-cells` proceeds anyway, accepting that the per-shard results are then partial.
-+ **`--memory-budget` is a total** for the run, divided across `--processes` workers, so it can be sized against the machine rather than multiplied out by hand.
-+ **cellInfo lists every barcode**, including those excluded from the H5 by `min_reads`, so the threshold can be revisited without re-running and QC plots see the barcodes that were dropped. It has premethyst's ten positional columns and no header, because Amethyst's `addCellInfo` names them by position. `<shard>.qc.tsv` carries the same numbers with a header and the shard name, for reading.
+```toml
+[output.sites]
+by = ["cell", "site"]
+contexts = ["CG", "CH"]
+
+[output.sites.amethyst-h5]
+path = "sample.h5"
+
+[output.cells]
+by = ["cell"]
+contexts = ["CG", "CH"]
+units = true            # reads per cell, and how the read filter judged them
+positions = true        # distinct positions covered, which is not the call count
+where = "passed >= 1000"
+
+[output.cells.premethyst-cellinfo]
+path = "sample.cellInfo.txt"
+```
+
+`alnbase-agg formats` lists `amethyst-h5` and `premethyst-cellinfo` as soon as facet is installed — the registration is an entry point, so nothing has to be imported by hand and no recipe has to know which package supplies a format.
+
++ **Contexts are declared, not built in.** A context is a name plus the alnbase queries (or a SQL predicate) meaning methylated and unmethylated at a position, so `CG`, `CH`, NOMe's `GCH` and a single `CAC` are all written the same way. The name becomes the H5 group, and `c`/`t` are the Amethyst field names.
++ **A read threshold is a predicate, not an option on the writer.** `units = true` gives an output `units`, `pairs`, `singles`, `passed`, `rejected` and `unclassified`, counted over the cell's reads before the filter chose, so `where = "passed >= 1000"` composes with every other filter and appears in the generated SQL.
++ **cellInfo lists every barcode**, including one whose every read the filter rejected, so a threshold can be revisited without aggregating again and QC plots see the cells that were dropped. It has premethyst's ten positional columns and no header, because Amethyst's `addCellInfo` names them by position. For a headed version of the same rows, add a `csv` writer to the same output.
++ **Row order and field widths are the H5's silent failure modes.** Amethyst records only the first row index and the row count per chromosome and reads that one contiguous block, so datasets are written ordered by chromosome then position; the `chr` field is sized per dataset, or a name like `chr1_KI270706v1_random` is truncated and distinct contigs merge.
 
 Only base-resolution data is written; run `facet agg` afterwards for windows.
 
+`facet alnbase2h5` was the old command for all of this. It still exists, and prints how to get to `alnbase-agg`.
+
 #### Coordinates
 
-alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-based. The shift is applied once, from the base the manifest declares, rather than from a hardcoded `+1`, and a parquet file with no manifest is refused rather than assumed. The convention of the result is then recorded in the file as `/metadata/coordinate_base`, so a later reader need not take it on trust.
+alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-based. The shift is applied once, from the base the manifest declares, rather than from a hardcoded `+1`, and a parquet file with no manifest is refused rather than assumed. The convention of the result is recorded in the file as `/metadata/coordinate_base`, so a later reader need not take it on trust.
 
 Files written by premethyst, ScaleMethyl or facet before 1.3.0 carry no such dataset. Its absence means "not stated", not "wrong", so it is only ever a warning.
 
-#### Verify the coordinates against the reference
-
-A shift of one base is the one error here that produces output nothing downstream can question: every file writes, every count is plausible, every plot has the right shape, and every cytosine is reported one base from where it is. Pass `--reference` and it is checked against the genome before anything is written.
-
-```
-facet alnbase2h5 --recipe cg_ch.toml --hits 'calls_*_*.parquet' -o h5/ -r hg38.fa
-```
-
-Two things are checked, and they are checked differently because they fail differently.
-
-+ **Is this the reference the run used?** Exactly, and for free. The alnbase manifest records every `@SQ` contig with its length, so comparing that with the FASTA index settles it without reading a base. Nothing in common means a naming difference — `chr1` against Ensembl's `1` — and a shared contig of a different length means a different assembly; both stop the run. A contig simply absent from the FASTA does not: verifying a run against a primary-only FASTA is ordinary, so that warns, and the positions on the shared contigs are still checked.
-+ **Do the positions land on the right base?** On a sample. alnbase's hit rows carry `refr_base`, the reference base at the column the row is anchored on, so this needs no assumption about what a context means: take the position as facet would write it, look the base up, and compare. The sample is also scored one and two bases either side, so a failure names the shift — "0 of 2000 match as written, 2000 of 2000 match one base to the left" — instead of leaving the reader to guess between a shift, the wrong genome and a bug.
-
-The result is refused rather than written, because an hour of aggregation that produces shifted files is worse than an error message; `--allow-reference-mismatch` proceeds anyway. Either way the outcome is recorded in each file as `/metadata/reference_check`, so the evidence travels with the data rather than staying in a terminal. A file written without `--reference` has no such dataset, and the run says so as it starts.
-
-`--verify-sites` sets how many positions are sampled (default 2000; `0` checks the contigs only) and `--verify-shards` how many shards they are drawn from (default 4, spread evenly). A shift is systematic, so a few thousand positions settle it; which contigs exist is settled exactly by the other check, so breadth is not this one's job.
-
-One detail decides whether this check works at all. alnbase walks a read 5'→3' along its conversion strand, so on a minus-strand read the walk runs backwards along the reference with both sides reverse complemented, and `refr_base` there is the complement of what the FASTA holds. The comparison complements those rows, identifying them from the hit table's `strand` column — the walk's own direction, not the FLAG's `is_reverse`, which differs from it for exactly one mate of every pair. Write the hits with `-F strand` to get that column. Without it the check accepts either orientation, which is much weaker: a CG's C and the G opposite it are complements, so a one-base shift inside a CG then looks like a correct call. The run warns when it has to fall back that way.
-
-For the same reason, a mis-orientation on CG data and a one-base shift are hard to tell apart — both are reported, and the message says so rather than picking one.
+A shift of one base is the one error here that produces output nothing downstream can question: every file writes, every count is plausible, every plot has the right shape, and every cytosine is reported one base from where it is. `alnbase-agg run -r genome.fa` checks the coordinates against the reference before anything is written, refusing the run if they disagree, and hands facet the one-line result to record as `/metadata/reference_check`. A file written without a reference has no such dataset — a file that was never checked must not carry a marker saying it was.
 
 ### Compute Window Aggregations
 
@@ -128,7 +132,7 @@ Commands:
   calls2h5  Ingest ScaleMethyl pipeline parquet files, plaintext .cov...
   convert   Convert an old Amethyst HDF5 file format to v2.0.0 format
   delete    Delete contexts, barcodes, or datasets from an Amethyst 2.0.0...
-  alnbase2h5   Aggregate alnbase hit tables into per-shard Amethyst v2.0.0...
+  alnbase2h5   Moved to `alnbase-agg run` (this prints how to get there).
   version
 ```
 

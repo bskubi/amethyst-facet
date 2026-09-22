@@ -1,29 +1,13 @@
-"""alnbase-agg: aggregate alnbase hit rows into per-cell methylation products.
+"""Amethyst outputs, written from an alnbase_agg product.
 
-The pieces are usable on their own, so an analysis can stop at a DuckDB relation
-instead of a file:
+facet no longer aggregates alnbase hit tables. `alnbase-agg` compiles a recipe
+into one DuckDB query and hands over a relation; this package owns the Amethyst
+H5 format -- it also converts, windows and deletes those files -- so what lives
+here is the writers that turn such a relation into a file, and the format details
+they need.
 
-    import amethyst_facet.alnbase as aa
-    recipe = aa.Recipe.load("recipe.toml")
-    print(recipe.explain())
+Nothing is imported at package import time, on purpose. `writers` needs
+alnbase_agg, which is an optional dependency, and the entry point in
+`pyproject.toml` is what imports it: someone who only runs `facet agg` should not
+need the aggregator installed.
 """
-
-from .recipe import (  # noqa: F401
-    Context,
-    CountRange,
-    ReadFilter,
-    Recipe,
-    RecipeError,
-    Rule,
-    rewrite_predicate,
-)
-
-__all__ = [
-    "Context",
-    "CountRange",
-    "ReadFilter",
-    "Recipe",
-    "RecipeError",
-    "Rule",
-    "rewrite_predicate",
-]
