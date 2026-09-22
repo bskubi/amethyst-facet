@@ -3,8 +3,9 @@
 docs/figures/generated.js is produced by docs/figures/build.py and committed, so
 the pages work from a file:// path with nothing installed. That convenience is
 also the risk: a renamed command or a new option changes the code and leaves the
-documentation describing a program that no longer exists. Renaming `hits2h5` to
-`alnbase2h5` is exactly the kind of change that would have done it.
+documentation describing a program that no longer exists. Deleting the command
+that used to aggregate alnbase hit tables is exactly the kind of change that
+would have done it.
 
 Rather than re-run the whole generator here, compare the command surface it
 recorded against the live click commands. If this fails, run:

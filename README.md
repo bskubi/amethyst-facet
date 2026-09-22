@@ -76,8 +76,6 @@ path = "sample.cellInfo.txt"
 
 Only base-resolution data is written; run `facet agg` afterwards for windows.
 
-`facet alnbase2h5` was the old command for all of this. It still exists, and prints how to get to `alnbase-agg`.
-
 #### Coordinates
 
 alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-based. The shift is applied once, from the base the manifest declares, rather than from a hardcoded `+1`, and a parquet file with no manifest is refused rather than assumed. The convention of the result is recorded in the file as `/metadata/coordinate_base`, so a later reader need not take it on trust.
@@ -132,7 +130,6 @@ Commands:
   calls2h5  Ingest ScaleMethyl pipeline parquet files, plaintext .cov...
   convert   Convert an old Amethyst HDF5 file format to v2.0.0 format
   delete    Delete contexts, barcodes, or datasets from an Amethyst 2.0.0...
-  alnbase2h5   Moved to `alnbase-agg run` (this prints how to get there).
   version
 ```
 

@@ -40,7 +40,7 @@
 <pre><code>alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa</code></pre>
 
 <div class="note">
-  <p><strong>This was <code>facet alnbase2h5</code> until 2.0.0.</strong> The aggregation moved to <code>alnbase-agg</code>, which ships from the alnbase repository (<code>pip install -e alnbase/python</code>). facet registers <code>amethyst-h5</code> and <code>premethyst-cellinfo</code> with it through an entry point, so a recipe asks for an Amethyst file the way it asks for a TSV, and neither package holds a second copy of the other's work. The old command remains, and prints where to go.</p>
+  <p><strong>This was <code>facet alnbase2h5</code> until 2.0.0.</strong> The aggregation moved to <code>alnbase-agg</code>, which ships from the alnbase repository (<code>pip install -e alnbase/python</code>). facet registers <code>amethyst-h5</code> and <code>premethyst-cellinfo</code> with it through an entry point, so a recipe asks for an Amethyst file the way it asks for a TSV, and neither package holds a second copy of the other's work. The command is gone rather than deprecated: two interfaces onto one job is the thing the move was for.</p>
 </div>
 
 <h2>What happens inside</h2>
@@ -172,7 +172,7 @@ path = "sample.qc.tsv"</code></pre>
 
 <h2>Every option</h2>
 
-<p><code>alnbase-agg run --help</code>, and the aggregation reference in the alnbase repository. The options that were on <code>facet alnbase2h5</code> and are not on it: <code>--processes</code> and <code>--memory-budget</code> (one query, so <code>-t</code> and <code>-m</code>), <code>--allow-split-cells</code> (no longer a thing that can go wrong), <code>--unit</code> and <code>--compression</code> (in the recipe, since they describe the result rather than the run), and <code>-o/--out-dir</code> (each writer names its own path).</p>
+<p><code>alnbase-agg run --help</code>, and the aggregation reference in the alnbase repository. The options the old facet command had and this one does not: <code>--processes</code> and <code>--memory-budget</code> (one query, so <code>-t</code> and <code>-m</code>), <code>--allow-split-cells</code> (no longer a thing that can go wrong), <code>--unit</code> and <code>--compression</code> (in the recipe, since they describe the result rather than the run), and <code>-o/--out-dir</code> (each writer names its own path).</p>
 
 <div class="note warn">
   <p><strong>Before a long run, give it <code>--reference</code>.</strong> A one-base shift produces files that are complete, plausible and wrong, and nothing downstream can detect it. <a href="coordinates.html">How the check works &rarr;</a></p>

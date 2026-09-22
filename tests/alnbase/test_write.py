@@ -11,8 +11,6 @@ import pytest
 
 import amethyst_facet as fct
 from amethyst_facet.alnbase import write
-from amethyst_facet.cli.commands.facet import facet
-from click.testing import CliRunner
 
 
 # --- the coordinate base marker ----------------------------------------------
@@ -69,20 +67,7 @@ def test_the_column_names_are_recorded_even_though_they_are_not_written(tmp_path
     assert write.CELLINFO_COLUMNS[0] == "cell_id"
 
 
-# --- the command that moved ---------------------------------------------------
-
-def test_alnbase2h5_says_where_aggregation_went(tmp_path):
-    """The name is kept for one major version because a removed command answers
-    `No such command`, which teaches nothing."""
-    result = CliRunner().invoke(
-        facet,
-        ["alnbase2h5", "--recipe", str(tmp_path / "old.toml"), "-o", str(tmp_path)],
-    )
-
-    assert result.exit_code != 0, "it must not look like it did the work"
-    assert "alnbase-agg" in result.output
-    assert "amethyst-h5" in result.output, "and say that facet still writes the format"
-
+# --- what facet no longer does -------------------------------------------------
 
 def test_facet_no_longer_carries_a_recipe_grammar():
     """The point of the whole change: one implementation, in alnbase-agg."""
