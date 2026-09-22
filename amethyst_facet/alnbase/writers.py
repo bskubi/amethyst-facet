@@ -51,6 +51,10 @@ def _provenance(ctx) -> Provenance:
     return Provenance(
         recipe=Path(getattr(ctx.recipe, "source", "recipe")).name,
         run_ids=(run_id,) if run_id else (),
+        # Only present when alnbase-agg checked the coordinates against a
+        # reference. An unverified file must carry no marker saying it was
+        # verified, so this stays None rather than becoming a hopeful default.
+        reference_check=getattr(ctx, "reference_check", None),
     )
 
 

@@ -233,6 +233,43 @@ def test_the_file_records_what_wrote_it(written):
         assert file["/metadata/recipe"][()].decode() == "recipe.toml"
 
 
+def test_an_unverified_file_does_not_claim_to_have_been_verified(written):
+    """The fixture passes no reference, so there is no result to record."""
+    h5, _ = written
+    with h5py.File(h5, "r") as file:
+        assert "reference_check" not in file["/metadata"]
+
+
+def test_the_reference_check_is_recorded_when_there_was_one(tmp_path):
+    """alnbase-agg checks the coordinates; the H5 is where the evidence lands.
+
+    Passed through `WriteContext`, so the writer records what the check found
+    without knowing how it was done -- the check reads hit rows and a FASTA and
+    has nothing to do with HDF5.
+    """
+    con = duckdb.connect()
+    hits = write_hits(tmp_path, con)
+    recipe_path = tmp_path / "recipe.toml"
+    h5 = tmp_path / "checked.h5"
+    recipe_path.write_text(RECIPE + f'\n[output.sites.amethyst-h5]\npath = "{h5}"\n')
+    recipe = Recipe.load(recipe_path)
+    agg = Aggregation.open(recipe, hits=hits, con=con)
+    product = recipe.products["sites"]
+
+    agg_writers.write(
+        agg.relation("sites"),
+        product.writers[0],
+        agg_writers.WriteContext(
+            product, recipe, agg.manifest, agg.con,
+            reference_check="ref.fa: 2,000/2,000 sampled positions hold the expected base",
+        ),
+    )
+
+    with h5py.File(h5, "r") as file:
+        assert "2,000/2,000" in file["/metadata/reference_check"][()].decode()
+    con.close()
+
+
 def test_a_product_with_no_rows_still_gets_a_file(tmp_path):
     """An empty result is a result; a missing file is indistinguishable from a crash."""
     con = duckdb.connect()
