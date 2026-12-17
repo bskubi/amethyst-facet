@@ -12,7 +12,6 @@
     { section: "Start here" },
     { id: "index", href: "index.html", label: "Overview" },
     { id: "format", href: "format.html", label: "The file format" },
-    { id: "from-alnbase", href: "from-alnbase.html", label: "From alnbase" },
     { section: "Commands" },
     { id: "calls2h5", href: "calls2h5.html", label: "calls2h5" },
     { id: "agg", href: "agg.html", label: "agg" },

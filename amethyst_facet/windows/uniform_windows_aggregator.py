@@ -3,6 +3,7 @@ from .windows_aggregator import WindowsAggregator
 import amethyst_facet as fct
 
 import polars as pl
+from loguru import logger
 
 class UniformWindowsAggregatorException(Exception):
     def __init__(self, properties: str, message: str):
@@ -35,6 +36,8 @@ class UniformWindowsAggregator(WindowsAggregator):
     name: str = None
     start_min: int | None = None
     end_min: int | None = None
+    # Whether the warning about observations below the offset has been given.
+    warned_below_offset: bool = dc.field(default=False, repr=False, compare=False)
 
     @property
     def properties(self) -> str:
@@ -60,6 +63,20 @@ class UniformWindowsAggregator(WindowsAggregator):
         windows_schema = {"chr": pl.String, "start": pl.Int64(), "end": pl.Int64, "c": pl.Int64, "t": pl.Int64}
         values_strides = [pl.DataFrame(schema=windows_schema)]
         values = self.clean_values(observations.pl())
+
+        # An observation below the first window start is in no window at all.
+        # The usual cause is 0-based positions aggregated with the default
+        # offset of 1, which leaves out position 0 of every chromosome.
+        if self.start_min is not None and not self.warned_below_offset:
+            below = values.filter(pl.col.pos < self.start_min).height
+            if below:
+                self.warned_below_offset = True
+                logger.warning(
+                    "{} observation(s) of {} lie below position {}, where the first '{}' window starts, "
+                    "and are in no window. If positions are 0-based, use an offset of +0 "
+                    "(for example -u {}:{}+0). Further datasets with such observations are not reported.",
+                    below, observations.display_path, self.start_min, self.name, self.size, self.step
+                )
 
         # Accumulate uniform windows at offsets determined by step
         for stride in range(0, self.size, self.step):

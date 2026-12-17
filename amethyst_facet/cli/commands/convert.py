@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import h5py
 from loguru import logger
 import click
 
@@ -10,7 +13,7 @@ class AmethystH5Converter:
         parser = CLIOptionsParser()
         compression, compression_opts = parser.parse_h5py_compression(compression, compression_opts)
         paths = parser.combine_paths_globs(h5_in, globs)
-        only_barcodes = parser.read_barcode_file(only_barcodes)
+        only_barcodes = parser.read_barcode_file(only_barcodes, allow_empty = False)
         skip_barcodes = parser.read_barcode_file(skip_barcodes)
 
         # A v1 file has no room for a dataset name -- /context/barcode is itself
@@ -29,10 +32,47 @@ class AmethystH5Converter:
                 default_name = default_name
             )
 
+        # Checked before anything is written, so that a file that cannot be
+        # converted does not leave a half-made output behind.
+        if Path(h5_out).exists():
+            raise click.ClickException(
+                f"{h5_out} already exists. 'facet convert' writes a new file: remove it or choose another name."
+            )
+        self.check_window_fields(paths, only_contexts)
+
         for dataset in v1reader(observations).observations():
             dataset.writev2(h5_out, compression, compression_opts)
         for dataset in v1reader(windows).windows():
             dataset.writev2(h5_out, compression, compression_opts)
+
+    def check_window_fields(self, paths, only_contexts = ()):
+        """Refuse v1 window datasets that lack a field the v2 format requires.
+
+        c_nz and t_nz count the positions with a methylated or an unmethylated
+        call, and cannot be worked out from a window's sums.
+        """
+        import amethyst_facet as fct
+        required = [name for name, _ in fct.h5.windows_dtype]
+        for path in paths:
+            if not Path(path).is_file() or not h5py.is_hdf5(path):
+                continue
+            with h5py.File(path, "r") as file:
+                for context in file:
+                    if context == "metadata" or not isinstance(file[context], h5py.Group):
+                        continue
+                    if only_contexts and context not in only_contexts:
+                        continue
+                    for barcode, item in file[context].items():
+                        names = item.dtype.names if isinstance(item, h5py.Dataset) else None
+                        if names and "start" in names and "end" in names:
+                            missing = [name for name in required if name not in names]
+                            if missing:
+                                raise click.ClickException(
+                                    f"{path}: the window dataset /{context}/{barcode} has no field "
+                                    f"{', '.join(missing)}, which the v2 format requires and which cannot be "
+                                    f"derived from the other fields. Leave that context out with --only-contexts, "
+                                    f"and remake its windows with 'facet agg' after converting."
+                                )
 
 @click.command
 @input_globs

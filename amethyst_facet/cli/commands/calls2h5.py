@@ -1,3 +1,4 @@
+import glob
 from dataclasses import dataclass
 import itertools
 from enum import Enum
@@ -268,7 +269,9 @@ class AmethystH5Source(BaseAmethystDataSource):
                     
                 elif isinstance(obj, h5py.Dataset):
                     # If Dataset: Check filter and yield
-                    if obj.name != "/metadata/version":
+                    # /metadata describes the file (version, coordinate base,
+                    # provenance); it holds no cell's calls.
+                    if not obj.name.startswith("/metadata/"):
                         yield AmethystDatasetV2.from_h5_dataset(obj, load_data)
 
         with h5py.File(self.path, "r") as h5_file:
@@ -521,9 +524,29 @@ def extract_amethyst_group_from_path(
     for next_path_format in (path_parse_formats or []):
 
         # 1. Extract named parts from string.
-        parsed = parse.parse(format = next_path_format, string = path_string)
+        # A leading '{ignore}/' means "whatever directories come first". The
+        # parse library matches each placeholder as short as it can, so left
+        # alone '{ignore}' would take only the first directory and the rest of
+        # the path would land in the next placeholder. Match the remainder of
+        # the format against the path's last components instead.
+        match_format, match_string = next_path_format, path_string
+        if next_path_format.startswith("{ignore}/"):
+            match_format = next_path_format[len("{ignore}/"):]
+            parts = path_string.split("/")
+            keep = match_format.count("/") + 1
+            if len(parts) <= keep:
+                continue
+            match_string = "/".join(parts[-keep:])
+        parsed = parse.parse(format = match_format, string = match_string)
         if not parsed or not parsed.named:
             continue
+        for key in ("context", "barcode"):
+            if "/" in str(parsed.named.get(key) or ""):
+                raise ValueError(
+                    f"--parse {next_path_format} read {key} = '{parsed.named[key]}' from {path_string}. "
+                    f"A {key} cannot contain '/': placeholders match across directories, so anchor the "
+                    f"format on the directory names, or start it with '{{ignore}}/'."
+                )
         
         # 2. Attempt to extract context and ensure it does not conflict.
         next_context = parsed.named.get("context")
@@ -703,7 +726,13 @@ def calls2h5(
         )
 
     # Unified list of filenames
-    source_paths = [Path(path) for path in list(source_paths) + list(globs)]
+    expanded = []
+    for pattern in globs:
+        matched = sorted(glob.glob(pattern))
+        if not matched:
+            logger.warning("Glob pattern '{}' matched no files, so it contributed no inputs.", pattern)
+        expanded.extend(matched)
+    source_paths = [Path(path) for path in list(source_paths) + expanded]
 
     # Build schema for .cov files
     cov_schema = CovSchema(

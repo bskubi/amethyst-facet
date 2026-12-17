@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Amethyst v2 file</title>
-<meta name="description" content="What is inside an Amethyst v2 HDF5 file: the path convention, the compound row layout, why row order matters, the metadata facet records, and the cellInfo columns.">
+<meta name="description" content="What is inside an Amethyst v2 HDF5 file: the path convention, the compound row layout, why row order matters, and the metadata facet records.">
 <link rel="stylesheet" href="assets/facet.css">
 <script src="figures/generated.js"></script>
 <style>
@@ -56,7 +56,7 @@
   <span class="fig-num">Figure 2 &middot; a real file, as facet just wrote it</span>
   <div data-fig="h5-tree"></div>
 </div>
-<p class="cap">Generated, not drawn: <code>docs/figures/build.py</code> runs <code>alnbase-agg run</code> on five hit rows across two cells, then <code>facet agg -u windows_500=500</code>, and reports the tree of the file that came out. Two cells, one context written, one window set, and a <code>/metadata</code> group.</p>
+<p class="cap">Generated, not drawn: <code>docs/figures/build.py</code> runs <code>facet calls2h5</code> on two small <code>.cov</code> files, one per cell, then <code>facet agg -u windows_500=500</code> and <code>facet reindex --shift 0 --declare-base 1</code>, and reports the tree of the file that came out.</p>
 
 <h2>A row is a fixed-width record</h2>
 
@@ -132,30 +132,15 @@
   <thead><tr><th>key</th><th>why it is there</th></tr></thead>
   <tbody>
     <tr><td class="mono">version</td><td>The format the file claims to be. <code>facet convert</code> writes it when bringing a v1 file forward.</td></tr>
-    <tr><td class="mono">coordinate_base</td><td>Whether positions are 0- or 1-based. Amethyst is 1-based, so facet writes <code>1</code> &mdash; having shifted from whatever base the alnbase manifest declared, rather than from a hardcoded <code>+1</code>. <a href="coordinates.html">Why this is the dangerous one &rarr;</a></td></tr>
-    <tr><td class="mono">written_by</td><td>The facet version that wrote the file, so a result can be attributed to a build.</td></tr>
-    <tr><td class="mono">recipe</td><td>The recipe file the run used, by name.</td></tr>
-    <tr><td class="mono">alnbase_run_ids</td><td>The alnbase runs the rows came from, from their manifests.</td></tr>
-    <tr><td class="mono">reference_check</td><td>Present only when <code>--reference</code> was given: what the coordinate check found. Absent means the coordinates were never verified, not that they passed.</td></tr>
+    <tr><td class="mono">coordinate_base</td><td>Whether positions are 0- or 1-based. Amethyst expects <code>1</code>. <code>facet reindex --declare-base</code> writes it, and <code>facet check-index</code> compares it with the data. <a href="coordinates.html">Coordinates &rarr;</a></td></tr>
+    <tr><td class="mono">reindex_history</td><td>An attribute of the group, not a dataset: every shift <code>facet reindex</code> has applied to the file, in order.</td></tr>
+    <tr><td class="mono">reindex_in_progress</td><td>An attribute present only while <code>facet reindex</code> is rewriting the file. If it is still there afterwards, the run was interrupted and the file is half shifted.</td></tr>
   </tbody>
 </table>
 
 <div class="note warn">
-  <p><strong>A missing key means "not stated", never "wrong".</strong> Files from premethyst, ScaleMethyl and facet before 1.3.0 carry none of these, and that is the majority of Amethyst files in existence. facet warns about absence and only ever fails on a key that is present and contradicts what it is being asked to do.</p>
+  <p><strong>A missing <code>coordinate_base</code> means "not stated", never "wrong".</strong> Files from premethyst, ScaleMethyl and older versions of facet carry none, and <code>facet check-index</code> can tell you the base from the data.</p>
 </div>
-
-<h2>cellInfo, beside the H5</h2>
-
-<p>facet's <code>premethyst-cellinfo</code> writer produces the companion table Amethyst's <code>addCellInfo</code> reads: ten tab-separated columns and <strong>no header</strong>, because it names them by position.</p>
-
-<div class="fig">
-  <span class="fig-num">Figure 8 &middot; cellInfo for the generated file</span>
-  <div data-fig="cellinfo"></div>
-  <p style="margin: 14px 0 0; font-size: 14px; color: var(--ink-2); max-width: 70ch;">
-    Column names are shown here for reading only &mdash; the file itself has no header row.
-  </p>
-</div>
-<p class="cap"><b>Every barcode gets a row</b>, including those the recipe's <code>min_reads</code> excluded from the H5, so the threshold can be revisited without re-running and QC plots can see what was dropped. The same numbers are written again to <code>&lt;shard&gt;.qc.tsv</code> <em>with</em> a header and a shard column, because that file is free to grow columns while cellInfo is not.</p>
 
 <h2>v1 and v2</h2>
 

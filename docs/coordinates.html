@@ -3,21 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Coordinates and the reference check</title>
-<meta name="description" content="Why a one-base shift is the only error in this pipeline nothing downstream can catch, how alnbase-agg checks for it against the reference before writing anything, and what an Amethyst file records about its own coordinates.">
+<title>Coordinates: check-index and reindex</title>
+<meta name="description" content="How facet check-index tells 0-based from 1-based positions against a reference genome, what Amethyst gets wrong on 0-based files, and how facet reindex shifts them.">
 <link rel="stylesheet" href="assets/facet.css">
 <script src="figures/generated.js"></script>
-<style>
-  .scores { display: grid; grid-template-columns: 62px 1fr 68px; gap: 6px 10px; align-items: center; font-family: var(--mono); font-size: 12.5px; }
-  .scores .lab { color: var(--ink-3); text-align: right; }
-  .scores .track { background: var(--panel-2); border-radius: 4px; height: 17px; overflow: hidden; }
-  .scores .bar { height: 100%; background: var(--ink-3); }
-  .scores .bar.hit { background: var(--accent); }
-  .scores .pct { color: var(--ink-2); }
-  .verdict { margin-top: 16px; padding: 11px 14px; border-radius: 8px; font-size: 14px; border: 1px solid var(--rule); background: var(--panel-2); }
-  .verdict.bad { border-color: var(--alarm); background: color-mix(in srgb, var(--alarm) 10%, transparent); }
-  .verdict.good { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
-</style>
 </head>
 <body>
 <div id="topbar"></div>
@@ -27,178 +16,48 @@
 
 <p class="eyebrow">Getting it right</p>
 <h1>Coordinates</h1>
-<p class="lede">Every other way this pipeline can fail announces itself. A shift of one base does not: the files write, the counts are plausible, the plots have the right shape, and every cytosine is reported one base from where it is.</p>
+<p class="lede">Amethyst expects 1-based positions. A file whose positions are 0-based still opens, aggregates and plots, with every cytosine one base from where it is reported. <code>facet check-index</code> tells you which base a file is in, and <code>facet reindex</code> shifts it.</p>
 
+<h2>facet check-index</h2>
+<pre><code>facet check-index -r mm10.fa --max-cells 20 cells.h5</code></pre>
+<p>Every call is looked up in the reference genome twice, once as a 0-based and once as a 1-based position. The sequence found there is compared with the context the call is stored under. A call on either strand counts: a C followed by the context, or a G preceded by its complement.</p>
+<p>With the right base every call lies on its context. With the wrong one a part of them still do, because the base next to a CG cytosine is the G of the same site. So the report gives the count under both bases and calls the higher one.</p>
+<ul>
+  <li><b>A perfect match</b> is reported as such: the base, and 100% of the sites.</li>
+  <li><b>An imperfect match</b> is reported with both percentages.</li>
+  <li><b>Under 90% for both bases</b> means the reference is probably not the one the calls were made against. The call is marked unreliable and no reindexing is suggested.</li>
+  <li><b>A declared base</b> in <code>/metadata/coordinate_base</code> is confirmed or contradicted by the data.</li>
+  <li><b>Contexts checked</b> are CG, CH, CHG and CHH. Others are listed as not checked.</li>
+</ul>
+<p>The exit status is 1 when a file is not in the expected base, its base could not be determined, or its declared base contradicts its data.</p>
+<div data-fig="options:check-index"></div>
+
+<h2>What a wrong base changes in Amethyst</h2>
+<ul>
+  <li><code>makeWindows</code> with <code>genes</code>, <code>promoter = TRUE</code> or <code>bed</code> matches calls to regions as <code>start &lt;= pos &lt;= end</code> in 1-based coordinates. A call on the first or last base of a region lands on the wrong side of it.</li>
+  <li>Coordinates Amethyst reports for windows and DMRs are one base off against a 1-based annotation.</li>
+  <li>Fixed-size windows, from Amethyst or from <code>facet agg</code>, are consistent within a file in either base.</li>
+</ul>
 <div class="note">
-  <p><strong>The check runs in <code>alnbase-agg</code>, not here.</strong> It compares hit rows against a FASTA and touches neither the recipe nor HDF5, so it belongs beside the aggregation &mdash; and every output format gets it, since a shifted coordinate is wrong in a bedGraph exactly as it is in an Amethyst file. facet's part is the two things this page ends on: recording the result in the file it writes, and warning about a file whose coordinates are unstated.</p>
+  <p><strong>0-based files and <code>facet agg</code>.</strong> Uniform windows start at 1 by default, so a call at position 0 is in no window. facet warns when that happens. Use an offset of <code>+0</code>, or reindex the file first.</p>
 </div>
 
-<h2>Two conventions meet here</h2>
-
-<div class="fig">
-  <span class="fig-num">Figure 1 &middot; the same cytosine, twice</span>
-  <table style="font-family: var(--mono); font-size: 13px;">
-    <tbody>
-      <tr><td style="color: var(--ink-3);">alnbase hit row</td><td><code>refr_pos = 100</code></td><td style="color: var(--ink-3);">0-based, and the manifest says so</td></tr>
-      <tr><td style="color: var(--ink-3);">Amethyst dataset</td><td><code>pos = 101</code></td><td style="color: var(--ink-3);">1-based, recorded as <code>/metadata/coordinate_base = 1</code></td></tr>
-    </tbody>
-  </table>
-</div>
-<p class="cap"><b>The shift is applied once, from the base the manifest declares</b> &mdash; not from a hardcoded <code>+1</code>. A parquet file with no manifest beside it is refused rather than assumed, because "probably 0-based" is exactly the reasoning this whole page exists to remove.</p>
-
+<h2>facet reindex</h2>
+<pre><code>facet reindex --shift 1 --declare-base 1 cells.h5</code></pre>
+<p>Adds a constant to <code>pos</code> in base-resolution datasets and to <code>start</code> and <code>end</code> in window datasets, so a window still covers the calls it was summed from. Counts do not change. <code>facet check-index</code> prints this command, with the files filled in, when it finds 0-based positions.</p>
+<ul>
+  <li><b>In place by default.</b> <code>--out-dir</code> writes shifted copies and leaves the inputs alone.</li>
+  <li><b>Checked first.</b> Every file is checked before any is changed. A shift that would make a position negative is refused.</li>
+  <li><b>Declaration only.</b> <code>--shift 0 --declare-base 1</code> writes the declared base and changes no position.</li>
+</ul>
 <div class="note warn">
-  <p><strong>A missing <code>coordinate_base</code> is a warning, never an error.</strong> premethyst, ScaleMethyl and facet before 1.3.0 write no such key, and that is most Amethyst files in existence. Absence means "not stated". A key that is present and contradicts what facet is being asked to do is a different matter.</p>
+  <p><strong>An interrupted run leaves a file half shifted.</strong> The file is marked before the first write, and both commands refuse it from then on. Restore it from its source. Keep the originals until <code>facet check-index</code> confirms the result.</p>
 </div>
-
-<h2>Why nothing downstream would catch it</h2>
-
-<p>Move the sampled sites one base to the right and look at what the reference holds there.</p>
-
-<div class="fig">
-  <span class="fig-num">Figure 2 &middot; drag the offset &mdash; 40 real bases of the test fixture's chr1</span>
-  <div id="track"></div>
-  <div class="controls">
-    <button type="button" id="minus">&minus;1</button>
-    <span>offset <output id="off">0</output></span>
-    <button type="button" id="plus">+1</button>
-    <span style="color: var(--ink-3); font-size: 13px;">outlined = where the base would be read</span>
-  </div>
-  <div class="verdict" id="verdict"></div>
-</div>
-<p class="cap"><b>At <code>+1</code> every sampled site holds a G.</b> Not noise &mdash; the partner of the very CG that made the site interesting. A file shifted that way is still reporting a dinucleotide, still plausible, and still wrong, which is why "the contexts look right" is not evidence of anything.</p>
-
-<h2>The check</h2>
-
-<pre><code>alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa</code></pre>
-
-<p>Two questions are asked, and they are asked differently because they fail differently.</p>
-
-<div class="fig">
-  <span class="fig-num">Figure 3 &middot; two questions, two methods</span>
-  <div class="flow">
-    <div class="step" style="flex: 1 1 260px;">
-      <div class="k">exactly, and for free</div>
-      <div class="t">Is this the right genome?</div>
-      <div class="d">The alnbase manifest records every <code>@SQ</code> contig with its length. Comparing that against the FASTA index settles it without reading a base.</div>
-    </div>
-    <div class="step" style="flex: 1 1 260px;">
-      <div class="k">on a sample</div>
-      <div class="t">Do the positions land right?</div>
-      <div class="d">Hit rows carry <code>refr_base</code>: the base alnbase read there. Look up the position the run reports, and compare.</div>
-    </div>
-  </div>
-</div>
-
-<table>
-  <thead><tr><th>what is found</th><th>what it means</th><th></th></tr></thead>
-  <tbody>
-    <tr><td>no contig in common</td><td>a naming difference &mdash; <code>chr1</code> against Ensembl's <code>1</code></td><td><span class="chip alarm">stops</span></td></tr>
-    <tr><td>shared contig, different length</td><td>a different assembly</td><td><span class="chip alarm">stops</span></td></tr>
-    <tr><td>contig absent from the FASTA</td><td>ordinary &mdash; verifying against a primary-only FASTA</td><td><span class="chip warn">warns</span></td></tr>
-    <tr><td>sampled positions do not match</td><td>a shift, or the wrong genome</td><td><span class="chip alarm">stops</span></td></tr>
-  </tbody>
-</table>
-
-<h3>The sample names the shift rather than just failing</h3>
-
-<p>Each sampled position is also scored one and two bases either side, so the report says which way it is wrong.</p>
-
-<div class="fig">
-  <span class="fig-num">Figure 4 &middot; two runs, 2000 sampled positions each</span>
-  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 26px;">
-    <div>
-      <div style="font-size: 13px; margin-bottom: 8px;"><span class="chip ok">passes</span> coordinates as written</div>
-      <div class="scores">
-        <span class="lab">&minus;2</span><div class="track"><div class="bar" style="width: 26.9%;"></div></div><span class="pct">26.9%</span>
-        <span class="lab">&minus;1</span><div class="track"><div class="bar" style="width: 24.1%;"></div></div><span class="pct">24.1%</span>
-        <span class="lab">0</span><div class="track"><div class="bar hit" style="width: 100%;"></div></div><span class="pct">100%</span>
-        <span class="lab">+1</span><div class="track"><div class="bar" style="width: 24.1%;"></div></div><span class="pct">24.1%</span>
-        <span class="lab">+2</span><div class="track"><div class="bar" style="width: 26.7%;"></div></div><span class="pct">26.7%</span>
-      </div>
-    </div>
-    <div>
-      <div style="font-size: 13px; margin-bottom: 8px;"><span class="chip alarm">stops</span> the same data, shifted one base</div>
-      <div class="scores">
-        <span class="lab">&minus;2</span><div class="track"><div class="bar" style="width: 24.1%;"></div></div><span class="pct">24.1%</span>
-        <span class="lab">&minus;1</span><div class="track"><div class="bar hit" style="width: 100%;"></div></div><span class="pct">100%</span>
-        <span class="lab">0</span><div class="track"><div class="bar" style="width: 24.1%;"></div></div><span class="pct">24.1%</span>
-        <span class="lab">+1</span><div class="track"><div class="bar" style="width: 26.7%;"></div></div><span class="pct">26.7%</span>
-        <span class="lab">+2</span><div class="track"><div class="bar" style="width: 26.9%;"></div></div><span class="pct">26.9%</span>
-      </div>
-    </div>
-  </div>
-</div>
-<p class="cap"><b>About 25% is the floor</b> &mdash; four bases, chance agreement &mdash; which is what makes 100% mean something. The failing run does not merely fail; it reports <em>"0 of 2000 match as written, 2000 of 2000 match one base to the left"</em>, which is a diagnosis rather than a puzzle.</p>
-
-<h3>Why <code>refr_base</code> and not "is this a CG?"</h3>
-
-<p>Because asking whether a position is part of a CG passes at the C <em>and</em> at the G, which are exactly the two answers a one-base shift produces. Comparing the recorded base against the FASTA at the position the run reports makes no assumption about what a context means &mdash; it works identically for CG, for NOMe's GCH, and for a context nobody has named before.</p>
-
-<div class="note alarm">
-  <p><strong>One detail decides whether the check works at all.</strong> alnbase walks a read 5&prime;&rarr;3&prime; along its conversion strand, so on a minus-strand read the walk runs backwards along the reference with both sides reverse complemented, and <code>refr_base</code> there is the <em>complement</em> of what the FASTA holds.</p>
-  <p>The check complements those rows back, identifying them from the hit table's <code>strand</code> column &mdash; the walk's own direction, not the FLAG's <code>is_reverse</code>, which differs from it for exactly one mate of every pair. Write your hits with <code>-F strand</code> to get that column. Without it the check accepts either orientation, which is much weaker: a CG's C and the G opposite it are complements, so a one-base shift inside a CG then looks correct. The run warns when it has to fall back that way.</p>
-</div>
-
-<h2>What the run does with the answer</h2>
-
-<p>It refuses to write. An hour of aggregation that produces shifted files is worse than an error message. <code>--allow-reference-mismatch</code> proceeds anyway, for a run whose reference is a near relation of the one the reads were aligned to.</p>
-
-<p>Either way the one-line outcome is handed to every writer that has somewhere to put it. facet's <code>amethyst-h5</code> records it as <code>/metadata/reference_check</code>, so the evidence travels with the data instead of staying in a terminal that has since been closed. A file written without <code>--reference</code> has no such key &mdash; a file that was never checked must not carry a marker saying it was &mdash; and the run says so on stderr as it starts.</p>
-
-<table>
-  <thead><tr><th>option</th><th></th></tr></thead>
-  <tbody>
-    <tr><td class="mono">--verify-sites</td><td>Positions sampled, default 2000. <code>0</code> checks the contigs only. A shift is systematic, so a few thousand settle it.</td></tr>
-    <tr><td class="mono">--verify-shards</td><td>Shards drawn from, default 4, spread evenly. Which contigs exist is settled exactly by the other check, so breadth is not this one's job.</td></tr>
-  </tbody>
-</table>
+<div data-fig="options:reindex"></div>
 
 </main>
 <footer id="footer"></footer>
 </div>
 <script src="assets/facet.js"></script>
-<script>
-FacetDocs.chrome("coordinates");
-
-// The first 40 bases of the chr1 the reference-check tests use, verbatim from
-// alnbase's python/tests/test_verify.py. The sites are found here rather than listed, so
-// the figure cannot disagree with the sequence above it.
-var SEQ = "ACGTTGCAGGCCATTACGATCGATCGGATCCAAGGTTCCA";
-var SITES = [];
-for (var i = 0; i + 1 < SEQ.length; i++) {
-  if (SEQ[i] === "C" && SEQ[i + 1] === "G") SITES.push(i);
-}
-
-var offset = 0;
-
-function render() {
-  var counts = FacetDocs.seqTrack(document.getElementById("track"), SEQ, SITES, offset);
-  document.getElementById("off").textContent = (offset > 0 ? "+" : "") + offset;
-  var bases = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
-  var verdict = document.getElementById("verdict");
-  var summary = bases.map(function (b) { return counts[b] + " × " + b; }).join(", ");
-  if (offset === 0) {
-    verdict.className = "verdict good";
-    verdict.innerHTML = "<b>" + summary + "</b> &mdash; every sampled site holds the C that alnbase recorded. " +
-      "This is what a passing check looks like.";
-  } else if (bases.length === 1 && bases[0] === "G") {
-    verdict.className = "verdict bad";
-    verdict.innerHTML = "<b>" + summary + "</b> &mdash; every site holds G, the partner of the CG. " +
-      "Nothing about this output looks wrong, and all of it is.";
-  } else {
-    verdict.className = "verdict bad";
-    verdict.innerHTML = "<b>" + summary + "</b> &mdash; a mixture, which is what a shift usually looks like " +
-      "away from the dinucleotide itself.";
-  }
-}
-
-document.getElementById("minus").addEventListener("click", function () {
-  offset = Math.max(-2, offset - 1); render();
-});
-document.getElementById("plus").addEventListener("click", function () {
-  offset = Math.min(2, offset + 1); render();
-});
-render();
-</script>
 </body>
 </html>

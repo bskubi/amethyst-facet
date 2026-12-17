@@ -44,6 +44,14 @@ class MissingBarcodeFile(BarcodeFileProblem):
         message = f"Could not find barcode file {filename}\n"
         super().__init__(message)
 
+class EmptyBarcodeFile(BarcodeFileProblem):
+    def __init__(self, filename: str | Path):
+        message = (
+            f"{filename} lists no barcodes. A file of barcodes to keep that keeps none "
+            f"would select nothing; an empty list used to be read as 'no filter' and selected every barcode.\n"
+        )
+        super().__init__(message)
+
 class FailedReadBarcodeFile(BarcodeFileProblem):
     def __init__(self, filename: str | Path):
         message = (
@@ -101,10 +109,19 @@ class CLIOptionsParser:
             paths = paths + globs
         except Exception as e:
             raise FailedFilenamesGlobsConcat(paths, globs) from e
-        return paths
+        # The same file named twice (twice by hand, or once by hand and once by
+        # a glob) is one input. Left in, two workers would write the same file.
+        unique = {}
+        for path in paths:
+            unique.setdefault(str(Path(path).resolve()), path)
+        return list(unique.values())
     
-    def read_barcode_file(self, filename: str) -> List[str]:
+    def read_barcode_file(self, filename: str, allow_empty: bool = True) -> List[str]:
         """Read barcodes from a file containing a newline-separated list of barcodes
+
+        An empty file is fine for a list of barcodes to skip. For a list of
+        barcodes to keep, pass allow_empty=False: downstream an empty list
+        means "no filter", so an empty file would select every barcode.
         """
         filename = filename or ""
         result = []
@@ -123,4 +140,6 @@ class CLIOptionsParser:
                     logging.debug(result)
             except Exception as e:
                 raise FailedReadBarcodeFile(filename) from e
+            if not result and not allow_empty:
+                raise EmptyBarcodeFile(filename)
         return result

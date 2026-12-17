@@ -35,54 +35,7 @@ facet calls2h5 --parse '{dir}/{barcode}.{context}.cov' cells.h5 ./calls/*.cov
 + `--overwrite` (the default) replaces the target file; `--append` adds to it, and `--source-target-dataset-name-conflict-handler` decides what happens when an appended dataset name is already present.
 + `--dry-run` reads the sources and reports what would be written without creating or modifying anything.
 
-Note that placeholders in `--parse` match across `/`, so anchor the format on the directory (as above) rather than relying on a leading `{ignore}` to stop at the last path separator.
-
-### Write Amethyst files from alnbase hit tables
-
-Aggregating [alnbase](https://github.com/bskubi/alnbase) hit-row parquet — one row per aligned base that a query matched — is `alnbase-agg`'s job, not facet's. It compiles a declarative recipe into one DuckDB query: contexts, the read filter, mate collapse, the group key and the counts. facet owns the Amethyst H5 format, so it registers the writers that turn a product of that query into a file, and neither package carries a second copy of the other's work.
-
-```
-pip install -e alnbase/python        # alnbase-agg, from the alnbase repository
-alnbase-agg run cg_ch.toml --hits 'calls_*_*.parquet' -r hg38.fa
-```
-
-The recipe names the format and the path, the same way it would ask for a TSV:
-
-```toml
-[output.sites]
-by = ["cell", "site"]
-contexts = ["CG", "CH"]
-
-[output.sites.amethyst-h5]
-path = "sample.h5"
-
-[output.cells]
-by = ["cell"]
-contexts = ["CG", "CH"]
-units = true            # reads per cell, and how the read filter judged them
-positions = true        # distinct positions covered, which is not the call count
-where = "passed >= 1000"
-
-[output.cells.premethyst-cellinfo]
-path = "sample.cellInfo.txt"
-```
-
-`alnbase-agg formats` lists `amethyst-h5` and `premethyst-cellinfo` as soon as facet is installed — the registration is an entry point, so nothing has to be imported by hand and no recipe has to know which package supplies a format.
-
-+ **Contexts are declared, not built in.** A context is a name plus the alnbase queries (or a SQL predicate) meaning methylated and unmethylated at a position, so `CG`, `CH`, NOMe's `GCH` and a single `CAC` are all written the same way. The name becomes the H5 group, and `c`/`t` are the Amethyst field names.
-+ **A read threshold is a predicate, not an option on the writer.** `units = true` gives an output `units`, `pairs`, `singles`, `passed`, `rejected` and `unclassified`, counted over the cell's reads before the filter chose, so `where = "passed >= 1000"` composes with every other filter and appears in the generated SQL.
-+ **cellInfo lists every barcode**, including one whose every read the filter rejected, so a threshold can be revisited without aggregating again and QC plots see the cells that were dropped. It has premethyst's ten positional columns and no header, because Amethyst's `addCellInfo` names them by position. For a headed version of the same rows, add a `csv` writer to the same output.
-+ **Row order and field widths are the H5's silent failure modes.** Amethyst records only the first row index and the row count per chromosome and reads that one contiguous block, so datasets are written ordered by chromosome then position; the `chr` field is sized per dataset, or a name like `chr1_KI270706v1_random` is truncated and distinct contigs merge.
-
-Only base-resolution data is written; run `facet agg` afterwards for windows.
-
-#### Coordinates
-
-alnbase hit tables are 0-based and record that in their manifest; Amethyst is 1-based. The shift is applied once, from the base the manifest declares, rather than from a hardcoded `+1`, and a parquet file with no manifest is refused rather than assumed. The convention of the result is recorded in the file as `/metadata/coordinate_base`, so a later reader need not take it on trust.
-
-Files written by premethyst, ScaleMethyl or facet before 1.3.0 carry no such dataset. Its absence means "not stated", not "wrong", so it is only ever a warning.
-
-A shift of one base is the one error here that produces output nothing downstream can question: every file writes, every count is plausible, every plot has the right shape, and every cytosine is reported one base from where it is. `alnbase-agg run -r genome.fa` checks the coordinates against the reference before anything is written, refusing the run if they disagree, and hands facet the one-line result to record as `/metadata/reference_check`. A file written without a reference has no such dataset — a file that was never checked must not carry a marker saying it was.
+A format that starts with `{ignore}/` matches whatever directories come first: the rest of the format is matched against the last components of the path. Other placeholders match across `/`, and a barcode or context that would contain `/` is refused.
 
 ### Compute Window Aggregations
 
@@ -112,6 +65,58 @@ Amethyst stores 1-based positions, so window intervals are 1-based and half-open
 With a step smaller than the window size, the shifted strides would place their first window before the start of the chromosome — `-u 1000:500` would otherwise emit a window at `start=-499`. Windows beginning before `offset` are not written, since a negative or zero start is not a coordinate a downstream consumer can use. Positions below the first whole window of a shifted stride are still covered by the stride anchored at `offset`.
 
 A windows file passed to `-v` is used exactly as given, including its coordinate convention, so make sure it is 1-based if it is to line up with the observations. A BED file is 0-based and half-open, so its intervals are one base to the left of the positions they are meant to select.
+
+### Check whether positions are 0-based or 1-based
+
+Amethyst expects 1-based positions. `facet check-index` tells you which base a file is in, by looking every call up in the reference genome.
+
+```
+facet check-index -r mm10.fa --max-cells 20 cells.h5
+```
+
+On a small test file with 0-based positions, `facet check-index -r genome.fa cells.h5` prints:
+
+```
+cells.h5
+  CG: 1,515 sites in 3 cells; on a CG context if 0-based: 1,515 (100%), if 1-based: 802 (52.94%)
+  CH: 4,458 sites in 3 cells; on a CH context if 0-based: 4,458 (100%), if 1-based: 1,508 (33.83%)
+  CALL: 0-based. All 5,973 sites match their context with 0-based positions (100%).
+
+WARNING: 1 file(s) hold 0-based positions, and Amethyst expects 1-based.
+These parts of Amethyst compare a call's position with 1-based coordinates:
+  - makeWindows(genes = ...) and makeWindows(promoter = TRUE): gene and promoter coordinates come from a GTF (1-based), matched as start <= pos <= end
+  - makeWindows(bed = ...): regions are matched as start <= pos <= end
+  - DMR and window coordinates that Amethyst reports (calcSmoothedWindows, testDMR, collapseDMR's gene annotation) are in the positions' own base, so they are one base off against a 1-based annotation
+A call on the first or last base of a region is assigned to the wrong side of it, and reported coordinates are one base off. Windows made by 'facet agg' and Amethyst's fixed-size windows are consistent within a file in either base.
+
+To make the positions 1-based (this rewrites the files in place; see 'facet reindex --help'):
+
+  facet reindex --shift 1 --declare-base 1 cells.h5
+```
+
++ Each call is looked up twice, as a 0-based and as a 1-based position. The sequence found there is compared with the context the call is stored under. A call on either strand counts: a C followed by the context, or a G preceded by its complement.
++ With the right base every call lies on its context. With the wrong one a part of them still do, because the neighbouring base is often a C or G of the same site. When the match is not 100%, both percentages are reported and the higher one is called.
++ Contexts checked are `CG`, `CH`, `CHG` and `CHH`. Other contexts are listed as not checked.
++ `--max-cells N` checks the first N cells of each context. The default is every cell.
++ The reference is a FASTA file, plain or gzipped. A `.fai` index beside it is used if present. Memory use grows to about one byte per base of the chromosomes the calls touch.
++ Calls on chromosomes the reference lacks are left out and counted. If fewer than 90% of sites match under either base, the reference is probably not the one the calls were made against, and the call is marked unreliable.
++ If the file declares a base in `/metadata/coordinate_base`, the report says whether the data confirm it. When the positions are right and only the declaration is wrong, the suggested command is `facet reindex --shift 0 --declare-base 1`, which changes the declaration alone.
++ `--tsv counts.tsv` writes the counts per file and context.
++ The exit status is 1 when a file is not in the base given by `--expect` (default 1), or when its declared base contradicts its data.
+
+What a wrong base changes in Amethyst: `makeWindows` with `genes`, `promoter = TRUE` or `bed` matches calls to regions as `start <= pos <= end` in 1-based coordinates, so a call on the first or last base of a region lands on the wrong side of it. Coordinates Amethyst reports for windows and DMRs are one base off against a 1-based annotation. Fixed-size windows are consistent within a file in either base.
+
+### Shift every position by a constant
+
+```
+facet reindex --shift 1 --declare-base 1 cells.h5
+```
+
++ `pos` is shifted in single-base datasets, and `start` and `end` in window datasets, so a window still covers the calls it was summed from. Counts do not change. Window datasets keep their names.
++ `--declare-base` records the new base in `/metadata/coordinate_base`.
++ Files are rewritten in place. `--out-dir DIR` writes shifted copies and leaves the inputs alone.
++ Every file is checked before any is changed. A negative shift that would make a position negative is refused.
++ An interrupted run leaves the file it was working on half shifted. That file is marked, and both commands refuse it from then on. Restore it from its source. Keep the originals until `facet check-index` confirms the result.
 
 ### Help
 
@@ -176,6 +181,8 @@ This gave no clear way to store window aggregations alongside the bp-resolution 
 The bp-resolution observations are stored under the dataset `1` by default, with the fields `chr`, `pos`, `c`, `t` in that order. Window aggregations are stored under their context and barcode under other names. The schema for window aggregations is `chr`, `start`, `end`, `c`, `t`, `c_nz`, `t_nz`. The `start` and `end` values denote the interval $[start, end)$. The `c` and `t` values store the sum of `c` and `t` counts for observed positions on that interval. Intervals with no observations are not reported. The `c_nz` and `t_nz` fields store the count of positions where `c >= 1` or `t >= 1` respectively.
 
 A file also holds `/metadata/version`, a string dataset identifying the format, currently `amethyst2.0.0`.
+
+A file may hold `/metadata/coordinate_base`, 0 or 1, stating the base of its positions. Amethyst expects 1. Files from premethyst, ScaleMethyl and older versions of facet carry no such dataset, so its absence means "not stated". `facet reindex --declare-base` writes it, and `facet check-index` compares it with the data.
 
 `chr` is a fixed-width byte string, and its width is chosen per dataset to fit the longest chromosome name in that dataset (at least 10 bytes). Names are not truncated, so contigs such as `chr1_KI270706v1_random` and `chr1_KI270707v1_random` stay distinct.
 

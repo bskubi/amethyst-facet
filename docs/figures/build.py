@@ -1,11 +1,11 @@
 """Regenerate the data the documentation figures are drawn from.
 
-The figures in ``docs/`` that show the Amethyst H5 layout, the field widths, the
-cellInfo columns and the command surface are not drawn by hand. They are drawn
-from this script's output, which comes from actually running ``facet`` on a small
-fixture and from reading the click commands. A figure that disagrees with the
-code is worse than no figure at all, so the only way to change one is to change
-the code and re-run:
+The figures in ``docs/`` that show the Amethyst H5 layout, the field widths and
+the command surface are not drawn by hand. They are drawn from this script's
+output, which comes from actually running ``facet`` on a small fixture and from
+reading the click commands. A figure that disagrees with the code is worse than
+no figure at all, so the only way to change one is to change the code and
+re-run:
 
     python docs/figures/build.py
 
@@ -23,159 +23,55 @@ from pathlib import Path
 
 import click
 import h5py
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 import amethyst_facet as fct  # noqa: E402
 from amethyst_facet.cli.commands.version import get_version  # noqa: E402
-from amethyst_facet.alnbase.write import CELLINFO_COLUMNS  # noqa: E402
 from amethyst_facet.cli.commands.facet import facet  # noqa: E402
 
 OUT = Path(__file__).resolve().parent / "generated.js"
 
-# A recipe small enough to read whole in a figure, and a hit table small enough
-# that every count in the documentation can be checked by eye against it.
-RECIPE = """
-[context.CG]
-c = ["CG"]
-t = ["TG"]
-
-[context.CH]
-c = ["CHG", "CHH"]
-t = ["THG", "THH"]
-
-[cell]
-barcode = "{XB}"
-
-[read_filter.CH]
-rules = [
-  { sites = "1-2", pass = true },
-  { sites = "3-5", pass = "m <= 1" },
-  { sites = "6+",  pass = "level < 0.4" },
-]
-
-[output.sites]
-by = ["cell", "site"]
-contexts = ["CG"]
-
-[output.sites.amethyst-h5]
-path = "PLACEHOLDER_H5"
-
-[output.cells]
-by = ["cell"]
-contexts = ["CG", "CH"]
-units = true
-positions = true
-
-[output.cells.premethyst-cellinfo]
-path = "PLACEHOLDER_CELLINFO"
-"""
-
-# The query file the fixture's manifest carries. A recipe naming a query the run
-# never declared is refused, so these are the six the contexts above name.
-QUERY_FILE = "\n".join(
-    f'[query.{name}]\npat = "{pat}"'
-    for name, pat in [
-        ("CG", "cg"), ("TG", "cg"),
-        ("CHG", "chg"), ("THG", "chg"),
-        ("CHH", "chh"), ("THH", "chh"),
-    ]
-)
-
-# (qname, record_id, barcode, contig, 0-based position, query name, reference base)
-# Two cells, one methylated and one unmethylated CG call each, one CH call, and
-# one contig name long enough to show why the chr field is not a fixed width.
-HITS = [
-    ("r1", 1, "AAA", "chr1", 100, "CG", "C"),
-    ("r2", 2, "AAA", "chr1", 200, "TG", "C"),
-    ("r3", 3, "AAA", "chr1", 300, "CHH", "C"),
-    ("r4", 4, "BBB", "chr1", 100, "CG", "C"),
-    ("r5", 5, "BBB", "chr1_KI270706v1_random", 40, "CG", "C"),
-]
+# The fixture: per-position counts for two cells, small enough that every number
+# in the documentation can be checked by eye against it. Rows are
+# (chromosome, 1-based position, unmethylated count, methylated count). One
+# contig name is long enough to show why the chr field is not a fixed width.
+CALLS = {
+    "AAA": [("chr1", 101, 0, 1), ("chr1", 201, 1, 0)],
+    "BBB": [("chr1", 101, 0, 1), ("chr1_KI270706v1_random", 41, 0, 1)],
+}
 
 
-def write_fixture(work: Path) -> Path:
-    """Write a hit table and manifest shaped exactly as alnbase writes them."""
-    table = pa.table(
-        {
-            "shard": pa.array([0] * len(HITS), pa.uint32()),
-            "record_id": pa.array([h[1] for h in HITS], pa.uint64()),
-            "qname": pa.array([h[0] for h in HITS]),
-            "ref_name": pa.array([h[3] for h in HITS]),
-            "XB": pa.array([h[2] for h in HITS]),
-            "name": pa.array([h[5] for h in HITS]),
-            "refr_pos": pa.array([h[4] for h in HITS], pa.int64()),
-            "refr_base": pa.array([h[6] for h in HITS]),
-            "strand": pa.array(["+"] * len(HITS)),
-        }
-    )
-    doc = {
-        "alnbase_version": "0.1.25",
-        "format_version": "9",
-        "coordinate_base": 0,
-        "run_id": "docs",
-        "command": "query",
-        "output": {
-            "files": ["calls_0_0.parquet"],
-            "partition_by": ["XB"],
-            "fields": ["ref_name", "qname", "record_id", "XB", "name",
-                       "refr_pos", "refr_base", "strand"],
-            "only_hits": True,
-        },
-        "query_files": [{"path": "queries.toml", "text": QUERY_FILE}],
-        "contigs": [
-            {"name": "chr1", "length": 1000},
-            {"name": "chr1_KI270706v1_random", "length": 500},
-        ],
-        "reference": None,
-        "result": {"rows": [len(HITS)]},
-    }
-    # In the footer as well as beside the file: the footer is what alnbase_agg
-    # reads, because it is there even when a run did not finish.
-    table = table.replace_schema_metadata({"alnbase_manifest": json.dumps(doc)})
-    pq.write_table(table, work / "calls_0_0.parquet")
-    (work / "calls.manifest.json").write_text(json.dumps(doc))
-    (work / "recipe.toml").write_text(
-        RECIPE
-        .replace("PLACEHOLDER_H5", str(work / "out" / "sample.h5"))
-        .replace("PLACEHOLDER_CELLINFO", str(work / "out" / "sample.cellInfo.txt"))
-    )
-    return work / "recipe.toml"
+def write_fixture(work: Path) -> list[Path]:
+    """One .cov file per cell: chr, pos, percent methylated, t, c."""
+    folder = work / "calls"
+    folder.mkdir()
+    paths = []
+    for barcode, rows in CALLS.items():
+        path = folder / f"{barcode}.CG.cov"
+        path.write_text("".join(
+            f"{chrom}\t{pos}\t{100 * c / (c + t):.1f}\t{t}\t{c}\n" for chrom, pos, t, c in rows
+        ))
+        paths.append(path)
+    return paths
 
 
-def run_facet(work: Path) -> Path:
-    """Run the real commands, so the figures describe output just produced.
-
-    `alnbase-agg run` writes the Amethyst file through facet's registered writer,
-    which is the arrangement the pages describe -- a figure drawn from anything
-    else would be a drawing of a pipeline nobody runs.
-    """
+def run_facet(work: Path, sources: list[Path]) -> Path:
+    """Run the real commands, so the figures describe output just produced."""
     out = work / "out"
     out.mkdir()
-    aggregate = subprocess.run(
-        [
-            sys.executable, "-m", "alnbase_agg.cli", "run", str(work / "recipe.toml"),
-            "--hits", str(work / "calls_*_*.parquet"),
-        ],
-        cwd=REPO, capture_output=True, text=True,
-    )
-    if aggregate.returncode != 0:
-        raise SystemExit(
-            "alnbase-agg run failed while building the figures. It ships from the "
-            "alnbase repository -- `pip install -e alnbase/python` -- and facet's "
-            "writers are what it calls to produce these files.\n"
-            f"{aggregate.stdout}\n{aggregate.stderr}"
-        )
-    subprocess.run(
-        [
-            sys.executable, "-m", "amethyst_facet", "agg",
-            "-u", "windows_500=500", str(out / "sample.h5"),
-        ],
-        cwd=REPO, check=True, capture_output=True, text=True,
-    )
+    sample = out / "sample.h5"
+
+    def run(*args: str) -> None:
+        done = subprocess.run([sys.executable, "-m", "amethyst_facet", *args], cwd=REPO, capture_output=True, text=True)
+        if done.returncode != 0:
+            raise SystemExit(f"facet {' '.join(args)} failed while building the figures.\n{done.stdout}\n{done.stderr}")
+
+    run("calls2h5", "--parse", "{ignore}/{barcode}.{context}.cov", str(sample), *(str(p) for p in sources))
+    run("agg", "-u", "windows_500=500", str(sample))
+    # Positions in the fixture are 1-based; record that in the file.
+    run("reindex", "--shift", "0", "--declare-base", "1", str(sample))
     return out
 
 
@@ -255,24 +151,17 @@ def describe_commands() -> list:
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        write_fixture(work)
-        out = run_facet(work)
+        out = run_facet(work, write_fixture(work))
         h5 = describe_h5(out / "sample.h5")
-        cellinfo = (out / "sample.cellInfo.txt").read_text().splitlines()
 
     data = {
         "facet_version": get_version(),
         "amethyst_version": fct.h5.version,
-        "recipe": RECIPE.strip()
-        .replace('path = "PLACEHOLDER_H5"', 'path = "sample.h5"')
-        .replace('path = "PLACEHOLDER_CELLINFO"', 'path = "sample.cellInfo.txt"'),
-        "hits": [
-            dict(zip(("qname", "record_id", "barcode", "chr", "pos", "query", "refr_base"), h))
-            for h in HITS
+        "calls": [
+            {"barcode": barcode, "chr": chrom, "pos": pos, "t": t, "c": c}
+            for barcode, rows in CALLS.items() for chrom, pos, t, c in rows
         ],
         "h5": h5,
-        "cellinfo_columns": list(CELLINFO_COLUMNS),
-        "cellinfo_rows": [line.split("\t") for line in cellinfo],
         "commands": describe_commands(),
     }
 

@@ -54,6 +54,11 @@ class AmethystH5Aggregator():
                 # output path unchanged.
                 if observation.name != "1":
                     result.name = f"{observation.name}.{result.name}"
+                # Windows are written only where there is an observation, and a
+                # dataset with no observation in any window has none to write.
+                if len(result.data) == 0:
+                    logger.debug("No windows for {}: nothing written.", result.display_path)
+                    continue
                 result.writev2(h5_out, compression, compression_opts, display_sample = display_sample, overwrite = overwrite)
                 display_sample = False
 
@@ -98,7 +103,7 @@ class AmethystH5Aggregator():
         # they have to be read; passing the filename through as if it were a set
         # of barcodes made --only-barcodes match nothing and --skip-barcodes
         # skip nothing, both silently.
-        only_barcodes = parser.read_barcode_file(only_barcodes)
+        only_barcodes = parser.read_barcode_file(only_barcodes, allow_empty = False)
         skip_barcodes = parser.read_barcode_file(skip_barcodes)
 
         variable_windows = [VariableWindowsParser().parse(arg) for arg in variable_windows]
